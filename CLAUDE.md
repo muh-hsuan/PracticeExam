@@ -6,6 +6,7 @@
 
 - `index.html`、`style.css`、`app.js`：單頁介面，hash 路由（`#/exam-setup`、`#/practice-setup`、`#/quiz`、`#/result`、`#/wrong`）
 - `src/quiz-core.js`：抽題、洗牌、計分、錯題本規則等純邏輯，不碰 DOM；亂數與 storage 由呼叫端注入
+- `src/celebrate.js`：考試交卷的慶祝效果（及格煙火、90 分彩花、滿分掌聲），只畫在不攔截點擊的 canvas 上
 - `tools/build_questions.py`：docx → `data/questions.json`，只用 Python 標準庫
 - `data/questions.json`：由腳本產生，不手改
 - `tests/`：`test_build_questions.py`（unittest）、`quiz-core.test.mjs`（node:test）

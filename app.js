@@ -2,7 +2,9 @@ import {
   pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
+  scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE,
 } from './src/quiz-core.js';
+import { celebrate, stopCelebration } from './src/celebrate.js';
 
 const SESSION_KEY = 'corelab.session';
 const RESULT_KEY = 'corelab.lastResult';
@@ -13,6 +15,7 @@ const KEYS = 'ABCD';
 const DEFAULT_SETTINGS = {
   examCount: 50,
   examMinutes: 60,
+  passScore: DEFAULT_PASS_SCORE,
   examGroups: [],
   shuffleOptions: true,
   practiceGroups: [],
@@ -79,6 +82,7 @@ function render() {
   extraEl.textContent = '';
   extraEl.className = 'topbar-extra';
   const route = location.hash.replace(/^#\/?/, '');
+  if (route !== 'result') stopCelebration();
   const views = {
     'exam-setup': renderExamSetup,
     'practice-setup': renderPracticeSetup,
@@ -117,7 +121,7 @@ function renderHome() {
     <div class="card stats">
       <div><b>${bank.questions.length}</b><span>題庫題數</span></div>
       <div><b>${wrongCount}</b><span>錯題</span></div>
-      <div><b>${last ? `${Math.round((last.correct / last.total) * 100)}` : '—'}</b><span>${last ? `上次考試（${history.length} 次）` : '尚未考試'}</span></div>
+      <div><b>${last ? scorePercent(last.correct, last.total) : '—'}</b><span>${last ? `上次考試・${passed(last) ? '及格' : '未及格'}（${history.length} 次）` : '尚未考試'}</span></div>
     </div>
     <p class="footer-note">作答紀錄只存在這台裝置的瀏覽器</p>`;
 }
@@ -152,6 +156,11 @@ function renderExamSetup() {
         <div class="field-label">作答時間 <small>0 表示不計時</small></div>
         ${stepper('examMinutes', settings.examMinutes, 0, 300, 10)}
         <p class="hint">單位：分鐘，時間到自動交卷</p>
+      </div>
+      <div class="field">
+        <div class="field-label">及格分數 <small>滿分 100</small></div>
+        ${stepper('passScore', settings.passScore, 0, 100, 5)}
+        <p class="hint">及格放煙火、90 分以上加彩花、滿分再加掌聲</p>
       </div>
       <div class="field">${shuffleSwitch()}</div>
     </div>
@@ -346,12 +355,16 @@ function finish(force = false) {
   }
   stopTimer();
   const finished = { ...session, finishedAt: Date.now() };
+  let level = 'none';
   if (session.mode === 'exam') {
+    // 及格分數跟著這次成績存下來，之後改設定不會改變舊成績的判定
+    finished.passScore = settings.passScore;
     const result = grade(finished.items, finished.answers);
     for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
     saveBook(store, book);
     const history = readJson(HISTORY_KEY, []);
-    writeJson(HISTORY_KEY, [{ correct: result.correct, total: result.total, at: finished.finishedAt }, ...history].slice(0, 50));
+    writeJson(HISTORY_KEY, [{ correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt }, ...history].slice(0, 50));
+    level = celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
   } else {
     // 練習只統計有作答的題目
     finished.items = finished.items.filter((it) => finished.answers[it.id] !== undefined);
@@ -360,6 +373,8 @@ function finish(force = false) {
   clearSession();
   reviewFilter = 'wrong';
   go('result');
+  // 在交卷的點擊事件內直接播放（iOS 音效需要），也因此重新整理或切換篩選都不會重播
+  celebrate(level);
 }
 
 function startTimer() {
@@ -393,7 +408,10 @@ function renderResult() {
   }
   setTitle(finished.mode === 'exam' ? '考試成績' : '練習結果');
   const result = grade(finished.items, finished.answers);
-  const pct = Math.round((result.correct / result.total) * 100);
+  const pct = scorePercent(result.correct, result.total);
+  const verdict = finished.mode === 'exam'
+    ? (passed({ correct: result.correct, total: result.total, passScore: finished.passScore }) ? `<span class="verdict ok">及格（${normalizePassScore(finished.passScore)} 分）</span>` : `<span class="verdict bad">未及格，再接再厲（及格 ${normalizePassScore(finished.passScore)} 分）</span>`)
+    : '';
   const wrongList = result.results.filter((r) => !r.isCorrect).map((r) => r.item.id);
   const minutes = Math.max(1, Math.round((finished.finishedAt - finished.startedAt) / 60000));
   const groupRows = Object.entries(result.byGroup)
@@ -409,6 +427,7 @@ function renderResult() {
     <div class="card score">
       <div class="big">${pct}<small> 分</small></div>
       <p>答對 ${result.correct} / ${result.total} 題・用時約 ${minutes} 分鐘</p>
+      ${verdict}
     </div>
     ${Object.keys(result.byGroup).length > 1 ? `<h2>各組答對率</h2><div class="card bar-list">${groupRows}</div>` : ''}
     <div class="segmented" role="group" aria-label="檢討篩選">
@@ -606,7 +625,13 @@ function normalizeSettings(saved) {
     const v = saved?.[key];
     if (Array.isArray(def) ? Array.isArray(v) && v.every(Number.isInteger) : typeof v === typeof def && (typeof v !== 'number' || Number.isFinite(v))) out[key] = v;
   }
+  out.passScore = normalizePassScore(out.passScore);
   return out;
+}
+
+/** 成績或歷史紀錄沒存及格分數時（舊資料）以預設值判定 */
+function passed(record) {
+  return scorePercent(record.correct ?? 0, record.total ?? 0) >= normalizePassScore(record.passScore);
 }
 
 function validSession(s) {

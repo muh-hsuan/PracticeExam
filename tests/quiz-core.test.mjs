@@ -4,6 +4,7 @@ import {
   shuffle, pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
+  scorePercent, celebrationLevel, normalizePassScore,
 } from '../src/quiz-core.js';
 
 const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
@@ -169,4 +170,23 @@ test('loadBook 與 saveBook 在 storage 丟例外時不中斷', () => {
   const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
   assert.deepEqual(loadBook(broken), emptyBook());
   assert.equal(saveBook(broken, emptyBook()), false);
+});
+
+test('scorePercent 四捨五入為 0～100 的整數，沒有題目時為 0', () => {
+  assert.equal(scorePercent(2, 3), 67);
+  assert.equal(scorePercent(0, 0), 0);
+});
+
+test('celebrationLevel 依分數逐級提升，邊界值含等於', () => {
+  const cases = [[79, 'none'], [80, 'pass'], [89, 'pass'], [90, 'great'], [99, 'great'], [100, 'perfect']];
+  for (const [score, level] of cases) assert.equal(celebrationLevel(score, 80), level, `score ${score}`);
+});
+
+test('celebrationLevel 未及格時即使 90 分以上也不慶祝', () => {
+  assert.equal(celebrationLevel(92, 95), 'none');
+});
+
+test('normalizePassScore 超出範圍或非數字時回到預設值', () => {
+  assert.equal(normalizePassScore(60), 60);
+  for (const bad of [-1, 101, 80.5, '80', undefined]) assert.equal(normalizePassScore(bad), 80, String(bad));
 });

@@ -3,6 +3,8 @@
 export const BOOK_KEY = 'corelab.wrongBook';
 export const BOOK_VERSION = 1;
 export const DEFAULT_CLEAR_STREAK = 2;
+export const DEFAULT_PASS_SCORE = 80;
+const GREAT_SCORE = 90;
 
 export function pickQuestions(bank, { groups, ids, count } = {}, rand = Math.random) {
   const groupSet = groups && groups.length ? new Set(groups) : null;
@@ -47,6 +49,22 @@ export function grade(items, answers) {
     return { item, chosen, isCorrect };
   });
   return { correct: results.filter((r) => r.isCorrect).length, total: items.length, byGroup, results };
+}
+
+export function scorePercent(correct, total) {
+  return total ? Math.round((correct / total) * 100) : 0;
+}
+
+/** 及格才慶祝；90 分、100 分再往上加碼。及格分數設得比 90 高時，未及格的高分也不慶祝。 */
+export function celebrationLevel(score, passScore) {
+  if (score < passScore) return 'none';
+  if (score >= 100) return 'perfect';
+  if (score >= GREAT_SCORE) return 'great';
+  return 'pass';
+}
+
+export function normalizePassScore(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 100 ? value : DEFAULT_PASS_SCORE;
 }
 
 export function emptyBook() {

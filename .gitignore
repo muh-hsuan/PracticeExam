@@ -15,3 +15,6 @@ docs/_local/
 
 __pycache__/
 node_modules/
+
+# 個人 IDE 設定
+.idea/
