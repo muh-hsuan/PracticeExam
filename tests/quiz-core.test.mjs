@@ -1,0 +1,149 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  shuffle, pickQuestions, buildItems, grade,
+  emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
+  loadBook, saveBook, BOOK_KEY,
+} from '../src/quiz-core.js';
+
+const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
+const BANK = [q(1, 1), q(2, 1), q(3, 2), q(4, 2), q(5, 3)];
+
+function seeded(seed = 1) {
+  return () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+}
+
+function memoryStorage(initial = {}) {
+  const data = { ...initial };
+  return { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => { data[k] = String(v); }, data };
+}
+
+test('shuffle 保留所有元素且不改動原陣列', () => {
+  const src = [1, 2, 3, 4, 5, 6];
+  const out = shuffle(src, seeded(7));
+  assert.deepEqual([...out].sort(), src);
+  assert.deepEqual(src, [1, 2, 3, 4, 5, 6]);
+});
+
+test('pickQuestions 只從指定組別抽題', () => {
+  const picked = pickQuestions(BANK, { groups: [2], count: 10 }, seeded());
+  assert.deepEqual(picked.map((x) => x.id).sort(), [3, 4]);
+});
+
+test('pickQuestions 題數超過範圍時取範圍內全部', () => {
+  assert.equal(pickQuestions(BANK, { groups: [1, 2, 3], count: 99 }, seeded()).length, 5);
+});
+
+test('pickQuestions 題數小於範圍時只取指定數量且不重複', () => {
+  const ids = pickQuestions(BANK, { groups: [1, 2, 3], count: 3 }, seeded()).map((x) => x.id);
+  assert.equal(new Set(ids).size, 3);
+});
+
+test('pickQuestions 未指定組別時視為全部', () => {
+  assert.equal(pickQuestions(BANK, { count: 99 }, seeded()).length, 5);
+});
+
+test('pickQuestions 可限定題目 id（錯題練習）', () => {
+  const ids = pickQuestions(BANK, { ids: [2, 5], count: 99 }, seeded()).map((x) => x.id).sort();
+  assert.deepEqual(ids, [2, 5]);
+});
+
+test('buildItems 打亂選項後正解仍指向原本的答案文字', () => {
+  const bank = [{ id: 9, group: 1, question: 'Q', options: ['w', 'x', 'y', 'z'], answer: 2 }];
+  for (let s = 1; s < 20; s++) {
+    const [item] = buildItems(bank, { shuffleOptions: true }, seeded(s));
+    assert.equal(item.options[item.answer], 'y');
+  }
+});
+
+test('buildItems 不打亂選項時維持原順序', () => {
+  const [item] = buildItems([q(1, 1, 3)], { shuffleOptions: false }, seeded());
+  assert.deepEqual(item.options, ['a', 'b', 'c', 'd']);
+  assert.equal(item.answer, 3);
+});
+
+test('grade 未作答視為答錯並計入各組統計', () => {
+  const items = buildItems([q(1, 1, 0), q(2, 1, 1), q(3, 2, 2)], { shuffleOptions: false }, seeded());
+  const r = grade(items, { 1: 0, 3: 1 });
+  assert.equal(r.correct, 1);
+  assert.equal(r.total, 3);
+  assert.deepEqual(r.byGroup, { 1: { correct: 1, total: 2 }, 2: { correct: 0, total: 1 } });
+  assert.deepEqual(r.results.map((x) => x.isCorrect), [true, false, false]);
+  assert.equal(r.results[1].chosen, null);
+});
+
+test('答錯加入錯題本', () => {
+  const book = recordAnswer(emptyBook(), 7, false, 1000);
+  assert.deepEqual(wrongIds(book), [7]);
+  assert.equal(book.items[7].wrongCount, 1);
+});
+
+test('不在錯題本的題目答對不會加入', () => {
+  assert.deepEqual(wrongIds(recordAnswer(emptyBook(), 7, true)), []);
+});
+
+test('錯題連續答對未達門檻仍保留', () => {
+  let book = recordAnswer(emptyBook(), 7, false);
+  book = recordAnswer(book, 7, true, 0, 2);
+  assert.deepEqual(wrongIds(book), [7]);
+  assert.equal(book.items[7].streak, 1);
+});
+
+test('錯題連續答對達門檻時移出', () => {
+  let book = recordAnswer(emptyBook(), 7, false);
+  book = recordAnswer(book, 7, true, 0, 2);
+  book = recordAnswer(book, 7, true, 0, 2);
+  assert.deepEqual(wrongIds(book), []);
+});
+
+test('錯題答對後再答錯，連對次數歸零', () => {
+  let book = recordAnswer(emptyBook(), 7, false);
+  book = recordAnswer(book, 7, true, 0, 2);
+  book = recordAnswer(book, 7, false);
+  book = recordAnswer(book, 7, true, 0, 2);
+  assert.deepEqual(wrongIds(book), [7]);
+  assert.equal(book.items[7].wrongCount, 2);
+});
+
+test('recordAnswer 不改動傳入的錯題本', () => {
+  const book = emptyBook();
+  recordAnswer(book, 1, false);
+  assert.deepEqual(book.items, {});
+});
+
+test('removeFromBook 手動移除單題', () => {
+  const book = removeFromBook(recordAnswer(recordAnswer(emptyBook(), 1, false), 2, false), 1);
+  assert.deepEqual(wrongIds(book), [2]);
+});
+
+test('pruneBook 移除題庫中已不存在的題目', () => {
+  const book = recordAnswer(recordAnswer(emptyBook(), 1, false), 999, false);
+  assert.deepEqual(wrongIds(pruneBook(book, new Set([1, 2]))), [1]);
+});
+
+test('wrongIds 依最近答錯時間由新到舊', () => {
+  let book = recordAnswer(emptyBook(), 1, false, 100);
+  book = recordAnswer(book, 2, false, 300);
+  book = recordAnswer(book, 3, false, 200);
+  assert.deepEqual(wrongIds(book), [2, 3, 1]);
+});
+
+test('loadBook 讀回 saveBook 存入的內容', () => {
+  const storage = memoryStorage();
+  saveBook(storage, recordAnswer(emptyBook(), 5, false));
+  assert.deepEqual(wrongIds(loadBook(storage)), [5]);
+});
+
+test('loadBook 遇到損毀資料回傳空錯題本', () => {
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{壞掉' })), emptyBook());
+});
+
+test('loadBook 遇到版本不符的資料回傳空錯題本', () => {
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{"version":99,"items":{"1":{}}}' })), emptyBook());
+});
+
+test('loadBook 與 saveBook 在 storage 丟例外時不中斷', () => {
+  const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  assert.deepEqual(loadBook(broken), emptyBook());
+  assert.equal(saveBook(broken, emptyBook()), false);
+});
