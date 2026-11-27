@@ -26,6 +26,8 @@ const ICONS = {
   play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
 };
 
+// 封鎖 cookie 或部分無痕模式下，光是讀取 window.localStorage 就會丟 SecurityError
+const store = getStorage();
 const app = document.getElementById('app');
 const titleEl = document.getElementById('title');
 const backBtn = document.getElementById('backBtn');
@@ -34,8 +36,8 @@ const extraEl = document.getElementById('topbarExtra');
 let bank = { groups: [], questions: [] };
 let byId = new Map();
 let book = emptyBook();
-let settings = { ...DEFAULT_SETTINGS, ...readJson(SETTINGS_KEY, {}) };
-let session = readJson(SESSION_KEY, null);
+let settings = normalizeSettings(readJson(SETTINGS_KEY, {}));
+let session = validSession(readJson(SESSION_KEY, null));
 let timerId = null;
 let navOpen = false;
 let reviewFilter = 'wrong';
@@ -52,8 +54,8 @@ async function init() {
     return;
   }
   byId = new Map(bank.questions.map((q) => [q.id, q]));
-  book = pruneBook(loadBook(localStorage), new Set(byId.keys()));
-  if (session && !session.items?.every((it) => byId.has(it.id))) clearSession();
+  book = pruneBook(loadBook(store), new Set(byId.keys()));
+  if (session && !session.items.every((it) => byId.has(it.id))) clearSession();
 
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
@@ -318,7 +320,7 @@ function choose(i) {
   session.answers[item.id] = i;
   if (instant) {
     book = recordAnswer(book, item.id, i === item.answer);
-    saveBook(localStorage, book);
+    saveBook(store, book);
   }
   saveSession();
   renderQuiz();
@@ -347,7 +349,7 @@ function finish(force = false) {
   if (session.mode === 'exam') {
     const result = grade(finished.items, finished.answers);
     for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
-    saveBook(localStorage, book);
+    saveBook(store, book);
     const history = readJson(HISTORY_KEY, []);
     writeJson(HISTORY_KEY, [{ correct: result.correct, total: result.total, at: finished.finishedAt }, ...history].slice(0, 50));
   } else {
@@ -484,7 +486,7 @@ async function importBook(file) {
     const count = Object.keys(incoming.items).length;
     if (!count) return toast('檔案中沒有可匯入的錯題');
     book = { ...book, items: { ...book.items, ...incoming.items } };
-    saveBook(localStorage, book);
+    saveBook(store, book);
     toast(`已匯入 ${count} 題`);
     render();
   } catch {
@@ -506,7 +508,8 @@ function onClick(e) {
     case 'set': return updateSetting(key, Number(el.dataset.value));
     case 'step': {
       const { min, max, delta } = el.dataset;
-      return updateSetting(key, clamp(Number(settings[key]) + Number(delta), Number(min), Number(max)));
+      const shown = Number(el.parentElement.querySelector('input').value); // 畫面值可能已被題數上限截斷
+      return updateSetting(key, clamp(shown + Number(delta), Number(min), Number(max)));
     }
     case 'start-exam': return startExam();
     case 'start-practice': return startPractice();
@@ -522,12 +525,12 @@ function onClick(e) {
     case 'practice-wrong': return startWrongPractice(wrongIds(book));
     case 'remove-wrong':
       book = removeFromBook(book, Number(el.dataset.id));
-      saveBook(localStorage, book);
+      saveBook(store, book);
       return renderWrongBook();
     case 'clear-wrong':
       if (!confirm('確定清空所有錯題？')) return;
       book = emptyBook();
-      saveBook(localStorage, book);
+      saveBook(store, book);
       return renderWrongBook();
     case 'export': return exportBook();
     default: return undefined;
@@ -536,7 +539,11 @@ function onClick(e) {
 
 function onChange(e) {
   const el = e.target;
-  if (el.dataset.action === 'import' && el.files?.[0]) return importBook(el.files[0]);
+  if (el.dataset.action === 'import' && el.files?.[0]) {
+    const file = el.files[0];
+    el.value = ''; // 讓同一個檔案可以再選一次
+    return importBook(file);
+  }
   const key = el.dataset.setting;
   if (!key) return;
   if (el.type === 'checkbox') return updateSetting(key, el.checked);
@@ -546,7 +553,11 @@ function onChange(e) {
 
 function onKey(e) {
   if (!location.hash.startsWith('#/quiz') || !session || e.target.tagName === 'INPUT') return;
-  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (navOpen) {
+    if (e.key === 'Escape') { navOpen = false; renderQuiz(); }
+    return;
+  }
   const k = e.key.toUpperCase();
   const idx = k.length === 1 ? Math.max('1234'.indexOf(k), KEYS.indexOf(k)) : -1;
   if (idx >= 0) return choose(idx);
@@ -555,7 +566,6 @@ function onKey(e) {
     return session.index === session.items.length - 1 ? finish() : move(1);
   }
   if (e.key === 'ArrowLeft') return move(-1);
-  if (e.key === 'Escape' && navOpen) { navOpen = false; renderQuiz(); }
   return undefined;
 }
 
@@ -590,18 +600,45 @@ function modeName(mode) {
   return { exam: '考試', practice: '練習', wrong: '錯題練習' }[mode] ?? '作答';
 }
 
+function normalizeSettings(saved) {
+  const out = { ...DEFAULT_SETTINGS };
+  for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+    const v = saved?.[key];
+    if (Array.isArray(def) ? Array.isArray(v) && v.every(Number.isInteger) : typeof v === typeof def && (typeof v !== 'number' || Number.isFinite(v))) out[key] = v;
+  }
+  return out;
+}
+
+function validSession(s) {
+  const ok = s && Array.isArray(s.items) && s.items.length > 0
+    && s.answers && typeof s.answers === 'object'
+    && Array.isArray(s.flagged)
+    && Number.isInteger(s.index) && s.index >= 0 && s.index < s.items.length;
+  return ok ? s : null;
+}
+
 function saveSession() {
   writeJson(SESSION_KEY, session);
 }
 
 function clearSession() {
   session = null;
-  try { localStorage.removeItem(SESSION_KEY); } catch { /* 儲存被封鎖時忽略 */ }
+  try { store?.removeItem(SESSION_KEY); } catch { /* 儲存被封鎖時忽略 */ }
+}
+
+function getStorage() {
+  try {
+    const s = window.localStorage;
+    s.getItem(SESSION_KEY);
+    return s;
+  } catch {
+    return null;
+  }
 }
 
 function readJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = store?.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
@@ -609,7 +646,7 @@ function readJson(key, fallback) {
 }
 
 function writeJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* 儲存被封鎖時只保留記憶體狀態 */ }
+  try { store?.setItem(key, JSON.stringify(value)); } catch { /* 儲存被封鎖時只保留記憶體狀態 */ }
 }
 
 function clamp(n, min, max) {

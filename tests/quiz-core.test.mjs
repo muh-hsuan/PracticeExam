@@ -142,6 +142,29 @@ test('loadBook 遇到版本不符的資料回傳空錯題本', () => {
   assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{"version":99,"items":{"1":{}}}' })), emptyBook());
 });
 
+test('loadBook 丟棄欄位不是有限數字的錯題（匯入檔可能被竄改）', () => {
+  const raw = JSON.stringify({
+    version: 1,
+    items: {
+      1: { wrongCount: 1, streak: 0, lastWrongAt: 5 },
+      2: null,
+      3: { wrongCount: '<img src=x onerror=alert(1)>', streak: 0, lastWrongAt: 5 },
+      4: { wrongCount: 1, streak: '1', lastWrongAt: 5 },
+      x: { wrongCount: 1, streak: 0, lastWrongAt: 5 },
+    },
+  });
+  assert.deepEqual(wrongIds(loadBook(memoryStorage({ [BOOK_KEY]: raw }))), [1]);
+});
+
+test('loadBook 只保留錯題的已知欄位', () => {
+  const raw = JSON.stringify({ version: 1, items: { 1: { wrongCount: 1, streak: 0, lastWrongAt: 5, html: '<b>' } } });
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: raw })).items[1], { wrongCount: 1, streak: 0, lastWrongAt: 5 });
+});
+
+test('loadBook 在 storage 為 null 時回傳空錯題本', () => {
+  assert.deepEqual(loadBook(null), emptyBook());
+});
+
 test('loadBook 與 saveBook 在 storage 丟例外時不中斷', () => {
   const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
   assert.deepEqual(loadBook(broken), emptyBook());

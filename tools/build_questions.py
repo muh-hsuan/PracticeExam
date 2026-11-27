@@ -70,6 +70,8 @@ def parse_paragraphs(paragraphs):
         if m := ANSWER_RE.match(line):
             if current is None:
                 raise ParseError(f"答案前沒有題目：{line}")
+            if any(q["id"] == current["no"] for q in questions):
+                raise ParseError(f"題號重複：{current['no']}（題號是錯題本的識別碼，不可重複）")
             questions.append(_finish_question(current, m.group(1), m.group(2)))
             current = None
             continue

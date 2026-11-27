@@ -58,6 +58,11 @@ class ParseParagraphsTest(unittest.TestCase):
         with self.assertRaises(ParseError):
             parse_paragraphs(["第 1 組", *question(1, opts=[OPTS[0], OPTS[2], OPTS[1], OPTS[3]])])
 
+    def test_duplicate_question_number_raises(self):
+        # 題號就是錯題本的 key，重複會讓兩題共用同一筆錯題紀錄
+        with self.assertRaises(ParseError):
+            parse_paragraphs(["第 1 組", *question(1), "第 2 組", *question(1)])
+
     def test_unrecognized_line_after_options_raises(self):
         with self.assertRaises(ParseError):
             parse_paragraphs(["第 1 組", "1. 題目?", *OPTS, "雜訊", "答案：(A) 甲"])

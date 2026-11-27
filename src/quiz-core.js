@@ -84,14 +84,27 @@ export function wrongIds(book) {
     .map(([id]) => Number(id));
 }
 
+/** 錯題本也會來自使用者匯入的檔案，逐筆驗證後只留已知的數字欄位，避免壞資料讓畫面崩潰或被當成 HTML 插入。 */
 export function loadBook(storage) {
   try {
     const parsed = JSON.parse(storage.getItem(BOOK_KEY));
-    if (parsed?.version === BOOK_VERSION && parsed.items && typeof parsed.items === 'object') return parsed;
+    if (parsed?.version === BOOK_VERSION && parsed.items && typeof parsed.items === 'object') {
+      return { version: BOOK_VERSION, items: sanitizeItems(parsed.items) };
+    }
   } catch {
     // 無痕模式、儲存被封鎖或資料損毀：從空的錯題本開始
   }
   return emptyBook();
+}
+
+function sanitizeItems(items) {
+  const out = {};
+  for (const [id, e] of Object.entries(items)) {
+    if (!/^\d+$/.test(id) || !e) continue;
+    const { wrongCount, streak, lastWrongAt } = e;
+    if ([wrongCount, streak, lastWrongAt].every(Number.isFinite)) out[id] = { wrongCount, streak, lastWrongAt };
+  }
+  return out;
 }
 
 export function saveBook(storage, book) {
