@@ -67,6 +67,23 @@ export function normalizePassScore(value) {
   return Number.isInteger(value) && value >= 0 && value <= 100 ? value : DEFAULT_PASS_SCORE;
 }
 
+/** 考試紀錄存在 localStorage，可能損毀或是沒存及格分數的舊格式；只留計分欄位合法的紀錄與已知欄位。 */
+export function sanitizeHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(validRecord).map(({ correct, total, at, passScore }) => ({
+    correct,
+    total,
+    at,
+    ...(normalizePassScore(passScore) === passScore && { passScore }),
+  }));
+}
+
+function validRecord(r) {
+  return Number.isInteger(r?.correct) && Number.isInteger(r.total)
+    && r.total > 0 && r.correct >= 0 && r.correct <= r.total
+    && Number.isFinite(r.at);
+}
+
 export function emptyBook() {
   return { version: BOOK_VERSION, items: {} };
 }

@@ -2,7 +2,7 @@ import {
   pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
-  scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE,
+  scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory,
 } from './src/quiz-core.js';
 import { celebrate, stopCelebration } from './src/celebrate.js';
 
@@ -105,7 +105,7 @@ function setTitle(text) {
 function renderHome() {
   setTitle('CoreLab 題庫練習');
   const wrongCount = wrongIds(book).length;
-  const history = readJson(HISTORY_KEY, []);
+  const history = readHistory();
   const last = history[0];
   const resume = session
     ? menuItem('resume', 'resume', '繼續作答', `${modeName(session.mode)}・已答 ${answeredCount(session)}／${session.items.length} 題`, ICONS.play)
@@ -362,7 +362,7 @@ function finish(force = false) {
     const result = grade(finished.items, finished.answers);
     for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
     saveBook(store, book);
-    const history = readJson(HISTORY_KEY, []);
+    const history = readHistory();
     writeJson(HISTORY_KEY, [{ correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt }, ...history].slice(0, 50));
     level = celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
   } else {
@@ -632,6 +632,10 @@ function normalizeSettings(saved) {
 /** 成績或歷史紀錄沒存及格分數時（舊資料）以預設值判定 */
 function passed(record) {
   return scorePercent(record.correct ?? 0, record.total ?? 0) >= normalizePassScore(record.passScore);
+}
+
+function readHistory() {
+  return sanitizeHistory(readJson(HISTORY_KEY, []));
 }
 
 function validSession(s) {

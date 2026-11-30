@@ -4,7 +4,7 @@ import {
   shuffle, pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
-  scorePercent, celebrationLevel, normalizePassScore,
+  scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory,
 } from '../src/quiz-core.js';
 
 const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
@@ -189,4 +189,31 @@ test('celebrationLevel 未及格時即使 90 分以上也不慶祝', () => {
 test('normalizePassScore 超出範圍或非數字時回到預設值', () => {
   assert.equal(normalizePassScore(60), 60);
   for (const bad of [-1, 101, 80.5, '80', undefined]) assert.equal(normalizePassScore(bad), 80, String(bad));
+});
+
+test('考試紀錄不是陣列時視為沒有紀錄', () => {
+  for (const raw of [null, {}, 'x', 42]) assert.deepEqual(sanitizeHistory(raw), [], String(raw));
+});
+
+test('考試紀錄丟掉計分不合法的紀錄，沒存及格分數的舊紀錄照留', () => {
+  const raw = [
+    { correct: 30, total: 50, at: 2 },
+    { correct: 5, total: 0, at: 1 },
+    { correct: 51, total: 50, at: 1 },
+    { correct: '40', total: 50, at: 1 },
+    { correct: 40, total: 50 },
+    null,
+  ];
+  assert.deepEqual(sanitizeHistory(raw), [{ correct: 30, total: 50, at: 2 }]);
+});
+
+test('考試紀錄只保留已知欄位，不合法的及格分數會拿掉', () => {
+  const raw = [
+    { correct: 40, total: 50, passScore: 70, at: 3, note: '<b>' },
+    { correct: 30, total: 50, passScore: 'x', at: 1 },
+  ];
+  assert.deepEqual(sanitizeHistory(raw), [
+    { correct: 40, total: 50, passScore: 70, at: 3 },
+    { correct: 30, total: 50, at: 1 },
+  ]);
 });
