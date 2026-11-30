@@ -7,6 +7,9 @@ export const DEFAULT_PASS_SCORE = 80;
 const GREAT_SCORE = 90;
 // 離及格的差距在這以內算「差一點」；以百分制計，50 題約 5 題
 const CLOSE_GAP = 10;
+// 練習時連續答對的里程碑：先在 STREAK_FIRST 題，之後每 STREAK_EVERY 題
+const STREAK_FIRST = 5;
+const STREAK_EVERY = 10;
 
 export const PROGRESS_KEY = 'corelab.progress';
 export const PROGRESS_VERSION = 1;
@@ -158,6 +161,10 @@ export function answerOutcome(before, after, id, clearStreak = DEFAULT_CLEAR_STR
   const remain = clearStreak - now.streak;
   if (!was) return { kind: 'added', remain };
   return { kind: now.streak > was.streak ? 'closer' : 'again', remain };
+}
+
+export function streakMilestone(run) {
+  return run === STREAK_FIRST || (run > 0 && run % STREAK_EVERY === 0);
 }
 
 export function removeFromBook(book, id) {

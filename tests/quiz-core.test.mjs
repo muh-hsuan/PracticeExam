@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   shuffle, pickQuestions, buildItems, grade,
-  emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
+  emptyBook, recordAnswer, answerOutcome, streakMilestone, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
   scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory, examProgress,
   PROGRESS_KEY, emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
@@ -126,6 +126,10 @@ test('依作答前後的錯題本判斷這題是收進、仍答錯、差一次�
   for (const [name, before, isCorrect, expected] of cases) {
     assert.deepEqual(answerOutcome(before, recordAnswer(before, 7, isCorrect), 7), expected, name);
   }
+});
+
+test('連續答對 5 題與之後每 10 題是里程碑', () => {
+  assert.deepEqual([0, 4, 5, 6, 9, 10, 11, 19, 20, 30].filter(streakMilestone), [5, 10, 20, 30]);
 });
 
 test('recordAnswer 不改動傳入的錯題本', () => {

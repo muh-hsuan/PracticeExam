@@ -1,6 +1,6 @@
 import {
   pickQuestions, buildItems, grade,
-  emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
+  emptyBook, recordAnswer, answerOutcome, streakMilestone, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
   scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory, examProgress,
   emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
@@ -51,6 +51,11 @@ const BOOK_NOTES = {
   closer: (o) => [`再答對 ${esc(o.remain)} 次就移出錯題本`],
   cleared: () => [`這題從錯題本畢業了 ${emoji('🎓')}`],
   emptied: () => [`最後一題也學會了，錯題本清空 ${emoji('🎉')}`],
+};
+
+const STREAK_CHEERS = {
+  5: `連續答對 5 題，手感來了 ${emoji('🔥')}`,
+  10: '連續答對 10 題，很穩',
 };
 
 const GREETINGS = {
@@ -358,8 +363,14 @@ function renderQuiz() {
 
 function feedbackNote(id) {
   const outcome = session.outcomes?.[id];
-  if (!outcome || !Object.hasOwn(BOOK_NOTES, outcome.kind)) return '';
-  return `<small class="feedback-note">${pick(BOOK_NOTES[outcome.kind](outcome), id)}</small>`;
+  const text = outcome ? noteText(outcome, id) : '';
+  return text ? `<small class="feedback-note">${text}</small>` : '';
+}
+
+/** 畢業與清空比連對里程碑重要，同時發生時只說畢業 */
+function noteText(outcome, id) {
+  if (!isGraduated(outcome) && streakMilestone(outcome.run)) return STREAK_CHEERS[outcome.run] ?? `連續答對 ${esc(outcome.run)} 題，太強了`;
+  return Object.hasOwn(BOOK_NOTES, outcome.kind) ? pick(BOOK_NOTES[outcome.kind](outcome), id) : '';
 }
 
 function navSheet() {
@@ -399,8 +410,9 @@ function recordInstant(id, isCorrect) {
   book = recordAnswer(book, id, isCorrect);
   saveBook(store, book);
   const outcome = answerOutcome(before, book, id);
+  session.run = isCorrect ? (session.run ?? 0) + 1 : 0;
   // 存進作答進度，回到這題或重新整理時小字不變
-  session.outcomes = { ...session.outcomes, [id]: outcome };
+  session.outcomes = { ...session.outcomes, [id]: { ...outcome, run: session.run } };
   trackProgress([id], isGraduated(outcome) ? [id] : [], new Date(), outcome.kind === 'emptied');
 }
 
