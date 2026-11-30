@@ -8,6 +8,15 @@ const GREAT_SCORE = 90;
 // 離及格的差距在這以內算「差一點」；以百分制計，50 題約 5 題
 const CLOSE_GAP = 10;
 
+export const PROGRESS_KEY = 'corelab.progress';
+export const PROGRESS_VERSION = 1;
+export const RECENT_DAYS = 7;
+const KEEP_DAYS = 400;
+// 深夜是 LATE_FROM 點起到隔天 LATE_UNTIL 點前
+const LATE_FROM = 23;
+const LATE_UNTIL = 5;
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function pickQuestions(bank, { groups, ids, count } = {}, rand = Math.random) {
   const groupSet = groups && groups.length ? new Set(groups) : null;
   const idSet = ids ? new Set(ids) : null;
@@ -198,4 +207,107 @@ export function saveBook(storage, book) {
   } catch {
     return false;
   }
+}
+
+export function emptyProgress(day) {
+  return { version: PROGRESS_VERSION, since: day, answered: 0, seen: [], mastered: [], days: {}, clearedOn: null };
+}
+
+export function loadProgress(storage, today) {
+  try {
+    const parsed = JSON.parse(storage.getItem(PROGRESS_KEY));
+    if (parsed?.version === PROGRESS_VERSION) return sanitizeProgress(parsed, today);
+  } catch {
+    // 無痕模式、儲存被封鎖或資料損毀：從今天開始重新累計
+  }
+  return emptyProgress(today);
+}
+
+function sanitizeProgress(p, today) {
+  return {
+    version: PROGRESS_VERSION,
+    since: DAY_KEY.test(p.since) ? p.since : today,
+    answered: Number.isInteger(p.answered) && p.answered >= 0 ? p.answered : 0,
+    seen: idList(p.seen),
+    mastered: idList(p.mastered),
+    days: Object.fromEntries(Object.entries(p.days ?? {}).filter(([k, n]) => DAY_KEY.test(k) && Number.isInteger(n) && n > 0)),
+    clearedOn: DAY_KEY.test(p.clearedOn) ? p.clearedOn : null,
+  };
+}
+
+function idList(list) {
+  return Array.isArray(list) ? [...new Set(list.filter(Number.isInteger))] : [];
+}
+
+export function saveProgress(storage, progress) {
+  try {
+    storage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function pruneProgress(progress, validIds) {
+  const keep = (ids) => ids.filter((id) => validIds.has(id));
+  return { ...progress, seen: keep(progress.seen), mastered: keep(progress.mastered) };
+}
+
+/**
+ * ids 是這次作答的題目，重複作答照實累計；mastered 是這次從錯題本畢業的題目；emptied 表示錯題本因此清空。
+ * 做過與已學會以題號去重，已學會不會扣回。
+ */
+export function recordProgress(progress, { ids, mastered = [], day, emptied = false }) {
+  const days = { ...progress.days };
+  if (ids.length) days[day] = (days[day] ?? 0) + ids.length;
+  return {
+    ...progress,
+    answered: progress.answered + ids.length,
+    seen: union(progress.seen, ids),
+    mastered: union(progress.mastered, mastered),
+    days: latestDays(days),
+    clearedOn: emptied ? day : progress.clearedOn,
+  };
+}
+
+function union(a, b) {
+  return [...new Set([...a, ...b])];
+}
+
+function latestDays(days) {
+  const keep = Object.keys(days).sort().slice(-KEEP_DAYS);
+  return Object.fromEntries(keep.map((k) => [k, days[k]]));
+}
+
+/** 日期鍵用裝置當地日期：toISOString 是 UTC，台灣早上 8 點前會算成前一天 */
+export function dayKey(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** 含今天在內、最近 span 天裡有作答的天數；不算連續天數，中斷一天也不會歸零 */
+export function activeDays(days, today, span = RECENT_DAYS) {
+  const end = dayNumber(today);
+  return Object.keys(days).filter((k) => {
+    const ago = end - dayNumber(k);
+    return ago >= 0 && ago < span;
+  }).length;
+}
+
+function dayNumber(key) {
+  const [y, m, d] = key.split('-').map(Number);
+  return Date.UTC(y, m - 1, d) / 86400000;
+}
+
+/**
+ * 首頁問候：今天把錯題本清空 > 今天有作答 > 深夜 > 第一次使用 > 平常。
+ * 清空只在當天說，之後錯題本一直是空的也不每天重複同一句。
+ */
+export function greetingKind({ todayCount, wrongCount, clearedToday, answered, examCount, hour }) {
+  if (clearedToday && wrongCount === 0) return 'cleared';
+  const late = hour >= LATE_FROM || hour < LATE_UNTIL;
+  if (todayCount > 0) return late ? 'todayLate' : 'today';
+  if (late) return 'late';
+  if (answered === 0 && examCount === 0 && wrongCount === 0) return 'welcome';
+  return 'daily';
 }

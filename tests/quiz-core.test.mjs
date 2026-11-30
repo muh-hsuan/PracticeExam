@@ -5,7 +5,12 @@ import {
   emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
   scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory, examProgress,
+  PROGRESS_KEY, emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
+  dayKey, activeDays, greetingKind,
 } from '../src/quiz-core.js';
+
+// 日期規則要在 UTC 以外的時區才測得出誤用 toISOString 的錯，固定在台北時區
+process.env.TZ = 'Asia/Taipei';
 
 const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
 const BANK = [q(1, 1), q(2, 1), q(3, 2), q(4, 2), q(5, 3)];
@@ -270,4 +275,87 @@ test('只跟比這次早、範圍相同的紀錄比較，沒存範圍的舊紀�
   const history = [rec(100, 10, { groups: [1, 3] }), current, rec(99, 5, { groups: [2] }), rec(80, 4, { groups: [3, 1] }), rec(60, 3)];
   assert.deepEqual(examProgress(history, current), { kind: 'best', score: 85, delta: 5, prevBest: 80, gap: 0, isFirst: false });
   assert.equal(examProgress([rec(99, 5, { groups: [2] })], current).isFirst, true);
+});
+
+test('日期鍵用裝置當地日期，午夜過後就算新的一天', () => {
+  assert.equal(new Date(2026, 0, 1).getTimezoneOffset(), -480, '時區沒有生效，測不出誤用 UTC 的寫法');
+  assert.equal(dayKey(new Date(2026, 11, 1, 0, 5)), '2026-12-01');
+});
+
+test('近 7 天練習天數含今天往回算 7 天，跨年也正確，不算未來的日期', () => {
+  const days = { '2027-01-03': 2, '2026-12-28': 1, '2026-12-27': 5, '2027-01-05': 1 };
+  assert.equal(activeDays(days, '2027-01-03'), 2);
+});
+
+test('累計作答照實累加，做過與已學會以題號去重', () => {
+  let p = emptyProgress('2026-12-01');
+  p = recordProgress(p, { ids: [1, 2], mastered: [2], day: '2026-12-01' });
+  p = recordProgress(p, { ids: [2, 3], mastered: [2], day: '2026-12-02' });
+  const { answered, seen, mastered, days } = p;
+  assert.deepEqual({ answered, seen, mastered, days }, {
+    answered: 4, seen: [1, 2, 3], mastered: [2], days: { '2026-12-01': 2, '2026-12-02': 2 },
+  });
+});
+
+test('錯題本因學會而清空時記下當天，之後的作答不會改掉', () => {
+  let p = recordProgress(emptyProgress('2026-12-01'), { ids: [1], mastered: [1], day: '2026-12-01', emptied: true });
+  p = recordProgress(p, { ids: [2], day: '2026-12-02' });
+  assert.equal(p.clearedOn, '2026-12-01');
+});
+
+test('每日作答紀錄只留最近 400 天', () => {
+  const days = {};
+  for (let i = 0; i < 400; i++) days[dayKey(new Date(2025, 0, 1 + i))] = 1;
+  const p = recordProgress({ ...emptyProgress('2025-01-01'), days }, { ids: [1], day: '2026-12-01' });
+  assert.equal(Object.keys(p.days).length, 400);
+  assert.equal(p.days['2025-01-01'], undefined);
+  assert.equal(p.days['2026-12-01'], 1);
+});
+
+test('累計進度讀回存入的內容', () => {
+  const storage = memoryStorage();
+  const p = recordProgress(emptyProgress('2026-12-01'), { ids: [3], mastered: [3], day: '2026-12-01', emptied: true });
+  saveProgress(storage, p);
+  assert.deepEqual(loadProgress(storage, '2026-12-02'), p);
+});
+
+test('累計進度損毀、版本不符或儲存被封鎖時從空的開始', () => {
+  const today = '2026-12-01';
+  const broken = { getItem() { throw new Error('denied'); } };
+  const cases = [null, broken, memoryStorage({ [PROGRESS_KEY]: '{壞掉' }), memoryStorage({ [PROGRESS_KEY]: '{"version":99,"answered":5,"seen":[1]}' })];
+  for (const storage of cases) assert.deepEqual(loadProgress(storage, today), emptyProgress(today));
+});
+
+test('累計進度只留合法的欄位與題號', () => {
+  const raw = JSON.stringify({
+    version: 1, since: 20261130, answered: 5, seen: [1, 1, 'x', 2], mastered: [2, null],
+    days: { '2026-11-30': 5, bad: 1, '2026-12-01': -1 }, clearedOn: 'x', html: '<b>',
+  });
+  assert.deepEqual(loadProgress(memoryStorage({ [PROGRESS_KEY]: raw }), '2026-12-01'), {
+    version: 1, since: '2026-12-01', answered: 5, seen: [1, 2], mastered: [2], days: { '2026-11-30': 5 }, clearedOn: null,
+  });
+});
+
+test('題庫重轉後清掉進度裡已不存在的題號', () => {
+  const p = { ...emptyProgress('2026-12-01'), seen: [1, 999], mastered: [999] };
+  const { seen, mastered } = pruneProgress(p, new Set([1, 2]));
+  assert.deepEqual({ seen, mastered }, { seen: [1], mastered: [] });
+});
+
+test('首頁問候依序看今天是否清空錯題本、今天有沒有作答、是否深夜、是否第一次使用', () => {
+  const base = { todayCount: 0, wrongCount: 3, clearedToday: false, answered: 50, examCount: 1, hour: 14 };
+  const cases = [
+    [{ todayCount: 5 }, 'today'],
+    [{ todayCount: 5, hour: 23 }, 'todayLate'],
+    [{ todayCount: 5, hour: 4 }, 'todayLate'],
+    [{ todayCount: 5, hour: 5 }, 'today'],
+    [{ clearedToday: true, wrongCount: 0, todayCount: 5, hour: 23 }, 'cleared'],
+    [{ clearedToday: true, wrongCount: 1, todayCount: 5 }, 'today'],
+    [{ hour: 0 }, 'late'],
+    [{ hour: 22 }, 'daily'],
+    [{ wrongCount: 0, answered: 0, examCount: 0 }, 'welcome'],
+    [{ wrongCount: 0, answered: 0, examCount: 0, hour: 23 }, 'late'],
+    [{}, 'daily'],
+  ];
+  for (const [over, kind] of cases) assert.equal(greetingKind({ ...base, ...over }), kind, JSON.stringify(over));
 });

@@ -3,6 +3,8 @@ import {
   emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
   scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory, examProgress,
+  emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
+  dayKey, activeDays, greetingKind, RECENT_DAYS,
 } from './src/quiz-core.js';
 import { celebrate, stopCelebration } from './src/celebrate.js';
 
@@ -51,6 +53,15 @@ const BOOK_NOTES = {
   emptied: () => [`最後一題也學會了，錯題本清空 ${emoji('🎉')}`],
 };
 
+const GREETINGS = {
+  todayLate: (s) => [`今天練了 ${s.todayCount} 題，辛苦了，夜深了早點休息`],
+  today: (s) => [`今天已經練了 ${s.todayCount} 題，辛苦了`, `今天練了 ${s.todayCount} 題，一點一點在累積`],
+  cleared: (s) => [`今天把錯題本清空了，已經學會 ${s.mastered} 題曾經答錯的題目 ${emoji('🎉')}`],
+  late: () => ['夜深了，練幾題就早點休息吧'],
+  welcome: () => ['歡迎！先從練習模式開始，一次一點點就好'],
+  daily: () => ['一次一點點，慢慢累積就好', '今天也來練幾題吧', '每練一題，離及格就更近一點'],
+};
+
 // 封鎖 cookie 或部分無痕模式下，光是讀取 window.localStorage 就會丟 SecurityError
 const store = getStorage();
 const app = document.getElementById('app');
@@ -61,6 +72,7 @@ const extraEl = document.getElementById('topbarExtra');
 let bank = { groups: [], questions: [] };
 let byId = new Map();
 let book = emptyBook();
+let progress = emptyProgress(dayKey());
 let settings = normalizeSettings(readJson(SETTINGS_KEY, {}));
 let session = validSession(readJson(SESSION_KEY, null));
 let timerId = null;
@@ -79,7 +91,9 @@ async function init() {
     return;
   }
   byId = new Map(bank.questions.map((q) => [q.id, q]));
-  book = pruneBook(loadBook(store), new Set(byId.keys()));
+  const validIds = new Set(byId.keys());
+  book = pruneBook(loadBook(store), validIds);
+  progress = pruneProgress(loadProgress(store, dayKey()), validIds);
   if (session && !session.items.every((it) => byId.has(it.id))) clearSession();
 
   document.addEventListener('click', onClick);
@@ -128,11 +142,11 @@ function renderHome() {
   setTitle('CoreLab 題庫練習');
   const wrongCount = wrongIds(book).length;
   const history = readHistory();
-  const last = history[0];
   const resume = session
     ? menuItem('resume', 'resume', '繼續作答', `${modeName(session.mode)}・已答 ${answeredCount(session)}／${session.items.length} 題`, ICONS.play)
     : '';
   app.innerHTML = `
+    ${homeGreeting(wrongCount, history.length)}
     <div class="menu">
       ${resume}
       ${menuItem('exam-setup', '', '考試模式', '隨機抽題、計時，交卷後看成績與解析', ICONS.exam)}
@@ -140,12 +154,31 @@ function renderHome() {
       ${menuItem('wrong', 'bad', '錯題本', wrongCount ? `連續答對 ${DEFAULT_CLEAR_STREAK} 次自動移出` : '目前沒有錯題', ICONS.alert, wrongCount)}
     </div>
     <h2>學習概況</h2>
-    <div class="card stats">
-      <div><b>${bank.questions.length}</b><span>題庫題數</span></div>
-      <div><b>${wrongCount}</b><span>錯題</span></div>
-      <div><b>${last ? scorePercent(last.correct, last.total) : '—'}</b><span>${last ? `上次考試・${passed(last) ? '及格' : '未及格'}（${history.length} 次）` : '尚未考試'}</span></div>
-    </div>
+    ${homeStats(wrongCount, history)}
     <p class="footer-note">作答紀錄只存在這台裝置的瀏覽器</p>`;
+}
+
+function homeGreeting(wrongCount, examCount) {
+  const now = new Date();
+  const today = dayKey(now);
+  const todayCount = progress.days[today] ?? 0;
+  const mastered = progress.mastered.length;
+  const kind = greetingKind({ todayCount, wrongCount, clearedToday: progress.clearedOn === today, answered: progress.answered, examCount, hour: now.getHours() });
+  return `<p class="greeting">${pick(GREETINGS[kind]({ todayCount, mastered }), Number(today.replaceAll('-', '')))}</p>`;
+}
+
+function homeStats(wrongCount, history) {
+  const last = history[0];
+  const cells = [
+    [`${progress.seen.length}<small>/${bank.questions.length}</small>`, '做過'],
+    [wrongCount, '錯題'],
+    [last ? scorePercent(last.correct, last.total) : '—', last ? `上次考試・${passed(last) ? '及格' : '未及格'}（${history.length} 次）` : '尚未考試'],
+    [progress.mastered.length, '已學會'],
+    [`${activeDays(progress.days, dayKey())}<small>/${RECENT_DAYS}</small>`, `近 ${RECENT_DAYS} 天有練習`],
+    [progress.answered.toLocaleString(), '累計作答'],
+  ];
+  return `<div class="card stats">${cells.map(([value, label]) => `<div><b>${value}</b><span>${label}</span></div>`).join('')}</div>
+    <p class="stats-note">累計數字自 ${progress.since.replaceAll('-', '/')} 起記錄</p>`;
 }
 
 function menuItem(route, cls, title, sub, icon, badge) {
@@ -365,8 +398,10 @@ function recordInstant(id, isCorrect) {
   const before = book;
   book = recordAnswer(book, id, isCorrect);
   saveBook(store, book);
+  const outcome = answerOutcome(before, book, id);
   // 存進作答進度，回到這題或重新整理時小字不變
-  session.outcomes = { ...session.outcomes, [id]: answerOutcome(before, book, id) };
+  session.outcomes = { ...session.outcomes, [id]: outcome };
+  trackProgress([id], isGraduated(outcome) ? [id] : [], new Date(), outcome.kind === 'emptied');
 }
 
 function move(delta) {
@@ -409,16 +444,25 @@ function recordExam(finished) {
   finished.passScore = settings.passScore;
   const result = grade(finished.items, finished.answers);
   finished.outcomes = {};
+  const mastered = [];
   for (const r of result.results) {
     const before = book;
     book = recordAnswer(book, r.item.id, r.isCorrect);
     const outcome = answerOutcome(before, book, r.item.id);
     if (outcome.kind !== 'none') finished.outcomes[r.item.id] = outcome;
+    if (isGraduated(outcome)) mastered.push(r.item.id);
   }
   saveBook(store, book);
+  const answered = result.results.filter((r) => r.chosen !== null).map((r) => r.item.id);
+  trackProgress(answered, mastered, new Date(finished.finishedAt), mastered.length > 0 && !wrongIds(book).length);
   const record = { correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt, groups: finished.groups };
   writeJson(HISTORY_KEY, [record, ...readHistory()].slice(0, 50));
   return celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
+}
+
+function trackProgress(ids, mastered, when, emptied = false) {
+  progress = recordProgress(progress, { ids, mastered, day: dayKey(when), emptied });
+  saveProgress(store, progress);
 }
 
 function startTimer() {
@@ -525,7 +569,8 @@ function renderWrongBook() {
   setTitle('錯題本');
   const ids = wrongIds(book);
   if (!ids.length) {
-    app.innerHTML = `<p class="empty">目前沒有錯題 🎉<br>考試或練習答錯的題目會自動收進這裡</p>
+    const mastered = progress.mastered.length;
+    app.innerHTML = `<p class="empty">目前沒有錯題 🎉<br>${mastered ? `你已經學會 ${mastered} 題曾經答錯的題目` : '考試或練習答錯的題目會自動收進這裡'}</p>
       ${importExport(false)}
       <div class="actionbar"><button class="btn primary" type="button" data-action="go" data-route="exam-setup">去考試</button></div>`;
     return;
@@ -712,6 +757,10 @@ function pick(lines, seed) {
 
 function emoji(char) {
   return `<span aria-hidden="true">${char}</span>`;
+}
+
+function isGraduated(outcome) {
+  return outcome.kind === 'cleared' || outcome.kind === 'emptied';
 }
 
 function validSession(s) {
