@@ -5,6 +5,8 @@ export const BOOK_VERSION = 1;
 export const DEFAULT_CLEAR_STREAK = 2;
 export const DEFAULT_PASS_SCORE = 80;
 const GREAT_SCORE = 90;
+// 離及格的差距在這以內算「差一點」；以百分制計，50 題約 5 題
+const CLOSE_GAP = 10;
 
 export function pickQuestions(bank, { groups, ids, count } = {}, rand = Math.random) {
   const groupSet = groups && groups.length ? new Set(groups) : null;
@@ -70,11 +72,12 @@ export function normalizePassScore(value) {
 /** 考試紀錄存在 localStorage，可能損毀或是沒存及格分數的舊格式；只留計分欄位合法的紀錄與已知欄位。 */
 export function sanitizeHistory(raw) {
   if (!Array.isArray(raw)) return [];
-  return raw.filter(validRecord).map(({ correct, total, at, passScore }) => ({
+  return raw.filter(validRecord).map(({ correct, total, at, passScore, groups }) => ({
     correct,
     total,
     at,
     ...(normalizePassScore(passScore) === passScore && { passScore }),
+    ...(Array.isArray(groups) && groups.every(Number.isInteger) && { groups }),
   }));
 }
 
@@ -82,6 +85,41 @@ function validRecord(r) {
   return Number.isInteger(r?.correct) && Number.isInteger(r.total)
     && r.total > 0 && r.correct >= 0 && r.correct <= r.total
     && Number.isFinite(r.at);
+}
+
+/**
+ * 交卷後跟自己比：只看比這次早、範圍相同的考試紀錄。
+ * 及格依序判定滿分、第一次及格、新高、比上次進步、持平；沒及格依序判定差一點、比上次進步、其他。
+ */
+export function examProgress(history, current) {
+  const earlier = history.filter((r) => r.at < current.at && sameScope(r.groups, current.groups));
+  const score = scorePercent(current.correct, current.total);
+  const last = earlier.reduce((a, r) => (!a || r.at > a.at ? r : a), null);
+  const facts = {
+    score,
+    delta: last ? score - scorePercent(last.correct, last.total) : null,
+    prevBest: earlier.length ? Math.max(...earlier.map((r) => scorePercent(r.correct, r.total))) : null,
+    gap: Math.max(0, normalizePassScore(current.passScore) - score),
+    isFirst: !earlier.length,
+  };
+  const everPassed = earlier.some((r) => scorePercent(r.correct, r.total) >= normalizePassScore(r.passScore));
+  return { kind: progressKind(facts, everPassed), ...facts };
+}
+
+/** 範圍是組別清單，空陣列代表全部；舊紀錄沒存範圍時視為相同 */
+function sameScope(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b)) return true;
+  const key = (groups) => [...groups].sort((x, y) => x - y).join();
+  return key(a) === key(b);
+}
+
+function progressKind({ score, delta, prevBest, gap }, everPassed) {
+  if (gap > CLOSE_GAP) return delta > 0 ? 'upFail' : 'fail';
+  if (gap > 0) return 'closeFail';
+  if (score >= 100) return 'perfect';
+  if (!everPassed) return 'firstPass';
+  if (score > prevBest) return 'best';
+  return delta > 0 ? 'up' : 'steady';
 }
 
 export function emptyBook() {

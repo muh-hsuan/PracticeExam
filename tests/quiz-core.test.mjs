@@ -4,7 +4,7 @@ import {
   shuffle, pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
-  scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory,
+  scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory, examProgress,
 } from '../src/quiz-core.js';
 
 const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
@@ -195,7 +195,7 @@ test('考試紀錄不是陣列時視為沒有紀錄', () => {
   for (const raw of [null, {}, 'x', 42]) assert.deepEqual(sanitizeHistory(raw), [], String(raw));
 });
 
-test('考試紀錄丟掉計分不合法的紀錄，沒存及格分數的舊紀錄照留', () => {
+test('考試紀錄丟掉計分不合法的紀錄，沒存及格分數或範圍的舊紀錄照留', () => {
   const raw = [
     { correct: 30, total: 50, at: 2 },
     { correct: 5, total: 0, at: 1 },
@@ -207,13 +207,50 @@ test('考試紀錄丟掉計分不合法的紀錄，沒存及格分數的舊紀�
   assert.deepEqual(sanitizeHistory(raw), [{ correct: 30, total: 50, at: 2 }]);
 });
 
-test('考試紀錄只保留已知欄位，不合法的及格分數會拿掉', () => {
+test('考試紀錄只保留已知欄位，不合法的及格分數與範圍會拿掉', () => {
   const raw = [
-    { correct: 40, total: 50, passScore: 70, at: 3, note: '<b>' },
-    { correct: 30, total: 50, passScore: 'x', at: 1 },
+    { correct: 40, total: 50, passScore: 70, at: 3, groups: [2, 1], note: '<b>' },
+    { correct: 30, total: 50, passScore: 'x', at: 1, groups: ['x'] },
   ];
   assert.deepEqual(sanitizeHistory(raw), [
-    { correct: 40, total: 50, passScore: 70, at: 3 },
+    { correct: 40, total: 50, passScore: 70, at: 3, groups: [2, 1] },
     { correct: 30, total: 50, at: 1 },
   ]);
+});
+
+/** 一筆滿分 100 的考試紀錄，分數就是答對題數 */
+const rec = (score, at, extra = {}) => ({ correct: score, total: 100, at, ...extra });
+
+test('及格時依序判定滿分、第一次及格、新高、比上次進步、持平', () => {
+  const before = [rec(70, 2), rec(86, 1)];
+  const cases = [
+    ['第一次考就滿分', [], rec(100, 9), 'perfect'],
+    ['之前都沒及格', [rec(70, 1)], rec(85, 9), 'firstPass'],
+    ['超過之前最佳', before, rec(90, 9), 'best'],
+    ['追平之前最佳不算新高', before, rec(86, 9), 'up'],
+    ['比上次低但仍及格', [rec(90, 2), rec(95, 1)], rec(85, 9), 'steady'],
+  ];
+  for (const [name, history, current, kind] of cases) assert.equal(examProgress(history, current).kind, kind, name);
+});
+
+test('沒及格時差 10 分以內算差一點，否則看有沒有比上次進步', () => {
+  const cases = [
+    ['差 10 分', [rec(60, 1)], rec(70, 9), 'closeFail'],
+    ['差 10 分但比上次退步', [rec(75, 1)], rec(70, 9), 'closeFail'],
+    ['差 11 分但比上次進步', [rec(60, 1)], rec(69, 9), 'upFail'],
+    ['差 11 分且沒進步', [rec(69, 1)], rec(69, 9), 'fail'],
+  ];
+  for (const [name, history, current, kind] of cases) assert.equal(examProgress(history, current).kind, kind, name);
+});
+
+test('之前有沒有及格過依每筆紀錄自己的及格分數判斷，沒存及格分數的舊紀錄以 80 計', () => {
+  assert.equal(examProgress([rec(70, 1, { passScore: 60 })], rec(85, 9)).kind, 'best');
+  assert.equal(examProgress([rec(75, 1)], rec(85, 9)).kind, 'firstPass');
+});
+
+test('只跟比這次早、範圍相同的紀錄比較，沒存範圍的舊紀錄視為同範圍', () => {
+  const current = rec(85, 9, { groups: [1, 3] });
+  const history = [rec(100, 10, { groups: [1, 3] }), current, rec(99, 5, { groups: [2] }), rec(80, 4, { groups: [3, 1] }), rec(60, 3)];
+  assert.deepEqual(examProgress(history, current), { kind: 'best', score: 85, delta: 5, prevBest: 80, gap: 0, isFirst: false });
+  assert.equal(examProgress([rec(99, 5, { groups: [2] })], current).isFirst, true);
 });

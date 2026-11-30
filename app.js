@@ -2,7 +2,7 @@ import {
   pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
-  scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory,
+  scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory, examProgress,
 } from './src/quiz-core.js';
 import { celebrate, stopCelebration } from './src/celebrate.js';
 
@@ -27,6 +27,20 @@ const ICONS = {
   book: '<svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7"/></svg>',
   alert: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg>',
+};
+
+// 文案依 quiz-core 回傳的種類挑選；同一種情況有幾句時用固定的種子挑，重繪不會換句
+const EXAM_CHEERS = {
+  perfect: () => ['滿分！這個範圍已經難不倒你了', '滿分！每一題都答對，太厲害了'],
+  firstPass: (p) => (p.isFirst ? ['第一次考就及格，好的開始！'] : ['第一次及格！前面的練習都算數', '終於及格了！之前花的時間都有回報']),
+  best: (p) => [`新的最高分！比之前最好的 ${p.prevBest} 分多了 ${p.score - p.prevBest} 分`],
+  up: (p) => [`比上次進步 ${p.delta} 分，越來越穩了`, `比上次多了 ${p.delta} 分，繼續保持`],
+  steady: () => ['又及格了，實力很穩', '穩穩及格，保持這個節奏'],
+  closeFail: (p, wrong) => [`${p.delta > 0 ? `比上次進步 ${p.delta} 分，` : ''}只差 ${p.gap} 分就及格，把這次錯的 ${wrong} 題練熟，下次很有機會`],
+  upFail: (p) => [`還沒及格，但比上次多了 ${p.delta} 分，方向是對的`],
+  fail: (p, wrong) => (p.isFirst
+    ? [`第一次考，先知道自己在哪裡就好，從錯的 ${wrong} 題開始`]
+    : [`這次先當作找出要補的地方，從錯的 ${wrong} 題開始就好`]),
 };
 
 // 封鎖 cookie 或部分無痕模式下，光是讀取 window.localStorage 就會丟 SecurityError
@@ -224,7 +238,7 @@ function groupCounts() {
 function startExam() {
   const picked = pickQuestions(bank.questions, { groups: settings.examGroups, count: settings.examCount });
   const minutes = settings.examMinutes;
-  startSession('exam', picked, minutes > 0 ? Date.now() + minutes * 60000 : null);
+  startSession('exam', picked, minutes > 0 ? Date.now() + minutes * 60000 : null, [...settings.examGroups]);
 }
 
 function startPractice() {
@@ -239,7 +253,7 @@ function startWrongPractice(ids) {
   startSession('wrong', picked, null);
 }
 
-function startSession(mode, questions, endsAt) {
+function startSession(mode, questions, endsAt, groups = null) {
   if (session && !confirm('目前有未完成的作答，要放棄並重新開始嗎？')) return;
   session = {
     mode,
@@ -249,6 +263,7 @@ function startSession(mode, questions, endsAt) {
     flagged: [],
     endsAt,
     startedAt: Date.now(),
+    groups,
   };
   saveSession();
   go('quiz');
@@ -357,14 +372,7 @@ function finish(force = false) {
   const finished = { ...session, finishedAt: Date.now() };
   let level = 'none';
   if (session.mode === 'exam') {
-    // 及格分數跟著這次成績存下來，之後改設定不會改變舊成績的判定
-    finished.passScore = settings.passScore;
-    const result = grade(finished.items, finished.answers);
-    for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
-    saveBook(store, book);
-    const history = readHistory();
-    writeJson(HISTORY_KEY, [{ correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt }, ...history].slice(0, 50));
-    level = celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
+    level = recordExam(finished);
   } else {
     // 練習只統計有作答的題目
     finished.items = finished.items.filter((it) => finished.answers[it.id] !== undefined);
@@ -377,6 +385,17 @@ function finish(force = false) {
   celebrate(level);
 }
 
+function recordExam(finished) {
+  // 及格分數跟著這次成績存下來，之後改設定不會改變舊成績的判定
+  finished.passScore = settings.passScore;
+  const result = grade(finished.items, finished.answers);
+  for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
+  saveBook(store, book);
+  const record = { correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt, groups: finished.groups };
+  writeJson(HISTORY_KEY, [record, ...readHistory()].slice(0, 50));
+  return celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
+}
+
 function startTimer() {
   stopTimer(); // 每次重繪作答畫面都會呼叫，先清掉舊的計時器
   const tick = () => {
@@ -385,7 +404,7 @@ function startTimer() {
     extraEl.className = `topbar-extra${left <= 60 ? ' urgent' : ''}`;
     if (left > 0) return true;
     stopTimer();
-    alert('時間到，自動交卷');
+    alert('時間到了，先幫你交卷');
     finish(true);
     return false;
   };
@@ -410,7 +429,7 @@ function renderResult() {
   const result = grade(finished.items, finished.answers);
   const pct = scorePercent(result.correct, result.total);
   const verdict = finished.mode === 'exam'
-    ? (passed({ correct: result.correct, total: result.total, passScore: finished.passScore }) ? `<span class="verdict ok">及格（${normalizePassScore(finished.passScore)} 分）</span>` : `<span class="verdict bad">未及格，再接再厲（及格 ${normalizePassScore(finished.passScore)} 分）</span>`)
+    ? (passed({ correct: result.correct, total: result.total, passScore: finished.passScore }) ? `<span class="verdict ok">及格（${normalizePassScore(finished.passScore)} 分）</span>` : `<span class="verdict fail">未及格（及格 ${normalizePassScore(finished.passScore)} 分）</span>`)
     : '';
   const wrongList = result.results.filter((r) => !r.isCorrect).map((r) => r.item.id);
   const minutes = Math.max(1, Math.round((finished.finishedAt - finished.startedAt) / 60000));
@@ -428,6 +447,7 @@ function renderResult() {
       <div class="big">${pct}<small> 分</small></div>
       <p>答對 ${result.correct} / ${result.total} 題・用時約 ${minutes} 分鐘</p>
       ${verdict}
+      ${finished.mode === 'exam' ? examCheer(finished, result) : ''}
     </div>
     ${Object.keys(result.byGroup).length > 1 ? `<h2>各組答對率</h2><div class="card bar-list">${groupRows}</div>` : ''}
     <div class="segmented" role="group" aria-label="檢討篩選">
@@ -438,6 +458,13 @@ function renderResult() {
       <button class="btn" type="button" data-action="go" data-route="">回首頁</button>
       <button class="btn primary" type="button" data-action="retry-wrong" data-ids="${wrongList.join(',')}" ${wrongList.length ? '' : 'disabled'}>重練本次錯題</button>
     </div>`;
+}
+
+function examCheer(finished, result) {
+  const current = { correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt, groups: finished.groups };
+  const trend = examProgress(readHistory(), current);
+  const lines = EXAM_CHEERS[trend.kind](trend, result.total - result.correct);
+  return `<p class="cheer">${pick(lines, finished.finishedAt)}</p>`;
 }
 
 function reviewCard(item, chosen, { showStatus = true, extra = '' } = {}) {
@@ -636,6 +663,10 @@ function passed(record) {
 
 function readHistory() {
   return sanitizeHistory(readJson(HISTORY_KEY, []));
+}
+
+function pick(lines, seed) {
+  return lines[Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) % lines.length : 0];
 }
 
 function validSession(s) {
