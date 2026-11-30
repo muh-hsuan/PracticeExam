@@ -1,6 +1,6 @@
 import {
   pickQuestions, buildItems, grade,
-  emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
+  emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, DEFAULT_CLEAR_STREAK,
   scorePercent, celebrationLevel, normalizePassScore, DEFAULT_PASS_SCORE, sanitizeHistory, examProgress,
 } from './src/quiz-core.js';
@@ -41,6 +41,14 @@ const EXAM_CHEERS = {
   fail: (p, wrong) => (p.isFirst
     ? [`第一次考，先知道自己在哪裡就好，從錯的 ${wrong} 題開始`]
     : [`這次先當作找出要補的地方，從錯的 ${wrong} 題開始就好`]),
+};
+
+const BOOK_NOTES = {
+  added: () => ['已收進錯題本，之後可以再練', '記進錯題本了，下次再挑戰', '錯題本幫你記下來了'],
+  again: () => ['這題比較難，多練幾次就會了', '這題再看一次，慢慢就記得了'],
+  closer: (o) => [`再答對 ${esc(o.remain)} 次就移出錯題本`],
+  cleared: () => [`這題從錯題本畢業了 ${emoji('🎓')}`],
+  emptied: () => [`最後一題也學會了，錯題本清空 ${emoji('🎉')}`],
 };
 
 // 封鎖 cookie 或部分無痕模式下，光是讀取 window.localStorage 就會丟 SecurityError
@@ -292,7 +300,7 @@ function renderQuiz() {
   }).join('');
 
   const feedback = revealed
-    ? `<div class="feedback ${chosen === item.answer ? 'ok' : 'bad'}" role="status">${chosen === item.answer ? '答對了' : `答錯了，正確答案是 ${KEYS[item.answer]}`}</div>`
+    ? `<div class="feedback ${chosen === item.answer ? 'ok' : 'bad'}" role="status">${chosen === item.answer ? '答對了' : `答錯了，正確答案是 ${KEYS[item.answer]}`}${feedbackNote(item.id)}</div>`
     : '';
 
   const nextLabel = isLast ? (instant ? '完成' : '交卷') : '下一題';
@@ -313,6 +321,12 @@ function renderQuiz() {
       <button class="btn ${isLast || revealed ? 'primary' : ''}" type="button" data-action="${nextAction}">${nextLabel}</button>
     </div>`;
   if (session.endsAt) startTimer();
+}
+
+function feedbackNote(id) {
+  const outcome = session.outcomes?.[id];
+  if (!outcome || !Object.hasOwn(BOOK_NOTES, outcome.kind)) return '';
+  return `<small class="feedback-note">${pick(BOOK_NOTES[outcome.kind](outcome), id)}</small>`;
 }
 
 function navSheet() {
@@ -342,12 +356,17 @@ function choose(i) {
   const instant = session.mode !== 'exam';
   if (instant && session.answers[item.id] !== undefined) return;
   session.answers[item.id] = i;
-  if (instant) {
-    book = recordAnswer(book, item.id, i === item.answer);
-    saveBook(store, book);
-  }
+  if (instant) recordInstant(item.id, i === item.answer);
   saveSession();
   renderQuiz();
+}
+
+function recordInstant(id, isCorrect) {
+  const before = book;
+  book = recordAnswer(book, id, isCorrect);
+  saveBook(store, book);
+  // 存進作答進度，回到這題或重新整理時小字不變
+  session.outcomes = { ...session.outcomes, [id]: answerOutcome(before, book, id) };
 }
 
 function move(delta) {
@@ -389,7 +408,13 @@ function recordExam(finished) {
   // 及格分數跟著這次成績存下來，之後改設定不會改變舊成績的判定
   finished.passScore = settings.passScore;
   const result = grade(finished.items, finished.answers);
-  for (const r of result.results) book = recordAnswer(book, r.item.id, r.isCorrect);
+  finished.outcomes = {};
+  for (const r of result.results) {
+    const before = book;
+    book = recordAnswer(book, r.item.id, r.isCorrect);
+    const outcome = answerOutcome(before, book, r.item.id);
+    if (outcome.kind !== 'none') finished.outcomes[r.item.id] = outcome;
+  }
   saveBook(store, book);
   const record = { correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt, groups: finished.groups };
   writeJson(HISTORY_KEY, [record, ...readHistory()].slice(0, 50));
@@ -448,6 +473,7 @@ function renderResult() {
       <p>答對 ${result.correct} / ${result.total} 題・用時約 ${minutes} 分鐘</p>
       ${verdict}
       ${finished.mode === 'exam' ? examCheer(finished, result) : ''}
+      ${bookNote(finished.outcomes)}
     </div>
     ${Object.keys(result.byGroup).length > 1 ? `<h2>各組答對率</h2><div class="card bar-list">${groupRows}</div>` : ''}
     <div class="segmented" role="group" aria-label="檢討篩選">
@@ -465,6 +491,21 @@ function examCheer(finished, result) {
   const trend = examProgress(readHistory(), current);
   const lines = EXAM_CHEERS[trend.kind](trend, result.total - result.correct);
   return `<p class="cheer">${pick(lines, finished.finishedAt)}</p>`;
+}
+
+function bookNote(outcomes) {
+  const kinds = Object.values(outcomes ?? {}).map((o) => o?.kind);
+  const count = (...wanted) => kinds.filter((k) => wanted.includes(k)).length;
+  const graduated = count('cleared', 'emptied');
+  const correctInBook = graduated + count('closer');
+  const wrong = count('added', 'again');
+  const lines = [];
+  // 清空之後同一場若又答錯，題目會再收進錯題本，所以整場都沒答錯才算清空
+  if (count('emptied') && !wrong) lines.push(`錯題本清空了，裡面的題目都學會了 ${emoji('🎉')}`);
+  else if (graduated) lines.push(`錯題本裡的題目這次答對 ${correctInBook} 題，其中 ${graduated} 題畢業了 ${emoji('🎓')}`);
+  else if (correctInBook) lines.push(`錯題本裡的題目這次答對 ${correctInBook} 題，繼續答對就能移出`);
+  if (wrong) lines.push(`答錯的 ${wrong} 題已收進錯題本，隨時可以重練`);
+  return lines.length ? `<p class="book-note">${lines.join('<br>')}</p>` : '';
 }
 
 function reviewCard(item, chosen, { showStatus = true, extra = '' } = {}) {
@@ -498,7 +539,7 @@ function renderWrongBook() {
     return reviewCard(q, undefined, { showStatus: false, extra: foot });
   }).join('');
   app.innerHTML = `
-    <p class="hint" style="margin:0 4px 12px">共 ${ids.length} 題。錯題練習時連續答對 ${DEFAULT_CLEAR_STREAK} 次會自動移出，答錯則重新計算。</p>
+    <p class="hint" style="margin:0 4px 12px">共 ${ids.length} 題。不論考試或練習，連續答對 ${DEFAULT_CLEAR_STREAK} 次就會自動移出，答錯則重新計算。</p>
     ${cards}
     ${importExport(true)}
     <div class="actionbar"><button class="btn primary" type="button" data-action="practice-wrong">練習全部錯題（${ids.length}）</button></div>`;
@@ -667,6 +708,10 @@ function readHistory() {
 
 function pick(lines, seed) {
   return lines[Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) % lines.length : 0];
+}
+
+function emoji(char) {
+  return `<span aria-hidden="true">${char}</span>`;
 }
 
 function validSession(s) {

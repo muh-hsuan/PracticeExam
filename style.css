@@ -286,6 +286,7 @@ h2 { font-size: 15px; font-weight: 650; color: var(--muted); margin: 24px 4px 8p
 .feedback { margin-top: 14px; padding: 12px 14px; border-radius: 12px; font-weight: 600; }
 .feedback.ok { background: var(--ok-soft); color: var(--ok); }
 .feedback.bad { background: var(--bad-soft); color: var(--bad); }
+.feedback-note { display: block; margin-top: 2px; font-size: 14px; font-weight: 500; }
 
 .flag-btn { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 4px 10px; font-size: 14px; cursor: pointer; }
 .flag-btn[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
@@ -368,6 +369,7 @@ h2 { font-size: 15px; font-weight: 650; color: var(--muted); margin: 24px 4px 8p
 .score .verdict.ok { background: var(--ok-soft); color: var(--ok); }
 .score .verdict.fail { background: var(--surface-2); color: var(--muted); }
 .score .cheer { margin-top: 12px; color: var(--text); font-weight: 600; }
+.score .book-note { margin-top: 10px; font-size: 14px; }
 .celebrate-canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 50; }
 .applause {
   position: fixed; left: 50%; top: 38%; z-index: 51; pointer-events: none;

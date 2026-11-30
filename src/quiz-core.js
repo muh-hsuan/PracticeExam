@@ -140,6 +140,17 @@ export function recordAnswer(book, id, isCorrect, now = Date.now(), clearStreak 
   return { ...book, items };
 }
 
+/** 比對同一題作答前後的錯題本，得知這次作答讓錯題本怎麼變；手動移除與清空不經過這裡，不算學會。 */
+export function answerOutcome(before, after, id, clearStreak = DEFAULT_CLEAR_STREAK) {
+  const was = before.items[id];
+  const now = after.items[id];
+  if (!was && !now) return { kind: 'none', remain: 0 };
+  if (!now) return { kind: Object.keys(after.items).length ? 'cleared' : 'emptied', remain: 0 };
+  const remain = clearStreak - now.streak;
+  if (!was) return { kind: 'added', remain };
+  return { kind: now.streak > was.streak ? 'closer' : 'again', remain };
+}
+
 export function removeFromBook(book, id) {
   const items = { ...book.items };
   delete items[id];

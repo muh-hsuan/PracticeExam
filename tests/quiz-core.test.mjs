@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   shuffle, pickQuestions, buildItems, grade,
-  emptyBook, recordAnswer, removeFromBook, pruneBook, wrongIds,
+  emptyBook, recordAnswer, answerOutcome, removeFromBook, pruneBook, wrongIds,
   loadBook, saveBook, BOOK_KEY,
   scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory, examProgress,
 } from '../src/quiz-core.js';
@@ -104,6 +104,23 @@ test('錯題答對後再答錯，連對次數歸零', () => {
   book = recordAnswer(book, 7, true, 0, 2);
   assert.deepEqual(wrongIds(book), [7]);
   assert.equal(book.items[7].wrongCount, 2);
+});
+
+test('依作答前後的錯題本判斷這題是收進、仍答錯、差一次、畢業或清空', () => {
+  const once = recordAnswer(emptyBook(), 7, false);
+  const twoInBook = recordAnswer(recordAnswer(once, 8, false), 7, true);
+  const lastOne = recordAnswer(once, 7, true);
+  const cases = [
+    ['不在錯題本又答對', emptyBook(), true, { kind: 'none', remain: 0 }],
+    ['第一次答錯', emptyBook(), false, { kind: 'added', remain: 2 }],
+    ['錯題又答錯', once, false, { kind: 'again', remain: 2 }],
+    ['錯題答對一次', once, true, { kind: 'closer', remain: 1 }],
+    ['錯題再答對而移出', twoInBook, true, { kind: 'cleared', remain: 0 }],
+    ['移出的是最後一題', lastOne, true, { kind: 'emptied', remain: 0 }],
+  ];
+  for (const [name, before, isCorrect, expected] of cases) {
+    assert.deepEqual(answerOutcome(before, recordAnswer(before, 7, isCorrect), 7), expected, name);
+  }
 });
 
 test('recordAnswer 不改動傳入的錯題本', () => {
