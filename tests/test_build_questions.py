@@ -68,15 +68,20 @@ class ParseParagraphsTest(unittest.TestCase):
             parse_paragraphs(["第 1 組", "1. 題目?", *OPTS, "雜訊", "答案：(A) 甲"])
 
 
-class GeneratedBankContractTest(unittest.TestCase):
-    """網站讀的是產出的 JSON；題庫重轉後若結構跑掉，前端不會報錯只會顯示異常。"""
+class GeneratedBankContract:
+    """網站讀的是產出的 JSON；題庫重轉後若結構跑掉，前端不會報錯只會顯示異常。
+
+    不繼承 TestCase，避免基底類別本身被當成測試執行。
+    """
+
+    data_file = None
 
     @classmethod
     def setUpClass(cls):
         import json
-        path = Path(__file__).resolve().parent.parent / "data" / "questions.json"
+        path = Path(__file__).resolve().parent.parent / "data" / cls.data_file
         if not path.exists():
-            raise unittest.SkipTest("data/questions.json 尚未產生")
+            raise unittest.SkipTest(f"data/{cls.data_file} 尚未產生")
         cls.bank = json.loads(path.read_text(encoding="utf-8"))
 
     def test_ids_are_unique(self):
@@ -90,6 +95,19 @@ class GeneratedBankContractTest(unittest.TestCase):
     def test_every_question_has_four_options_and_valid_answer(self):
         bad = [q["id"] for q in self.bank["questions"] if len(q["options"]) != 4 or q["answer"] not in range(4)]
         self.assertEqual(bad, [])
+
+    def test_explanation_when_present_is_non_empty_string(self):
+        bad = [q["id"] for q in self.bank["questions"]
+               if "explanation" in q and not (isinstance(q["explanation"], str) and q["explanation"].strip())]
+        self.assertEqual(bad, [])
+
+
+class DocxBankContractTest(GeneratedBankContract, unittest.TestCase):
+    data_file = "questions.json"
+
+
+class AiLiteracyBankContractTest(GeneratedBankContract, unittest.TestCase):
+    data_file = "ai-literacy.json"
 
 
 if __name__ == "__main__":

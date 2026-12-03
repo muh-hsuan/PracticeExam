@@ -1,0 +1,165 @@
+{
+ "group": {"id": 7, "name": "Python 補充題"},
+ "questions": [
+  {
+   "id": 1001,
+   "question": "判斷運算式 25 % 4 的執行結果會是什麼？",
+   "options": ["1", "6", "6.25", "0"],
+   "answer": 0,
+   "explanation": "% 運算子求兩數相除後的餘數：25 除以 4 等於 6 餘 1。",
+   "code": "print(25 % 4)"
+  },
+  {
+   "id": 1002,
+   "question": "判斷運算式 10 // 3 的執行結果會是什麼？",
+   "options": ["3.3333333333333335", "3", "1", "4"],
+   "answer": 1,
+   "explanation": "// 是整數除法（Floor Division），結果向下取整：10 // 3 等於 3。",
+   "code": "print(10 // 3)"
+  },
+  {
+   "id": 1003,
+   "question": "執行 x = 7 / 2 後，變數 x 的數據類型（type）是什麼？",
+   "options": ["int", "str", "float", "bool"],
+   "answer": 2,
+   "explanation": "除法運算子 / 不論運算數是不是整數，結果都是浮點數（float），7 / 2 等於 3.5。",
+   "code": "x = 7 / 2\nprint(type(x).__name__)"
+  },
+  {
+   "id": 1004,
+   "question": "判斷布林運算式 (10 * 2) == 20 的執行結果。",
+   "options": ["False", "20", "TypeError", "True"],
+   "answer": 3,
+   "explanation": "== 判斷兩側的值是否相等；10 * 2 等於 20，所以結果是 True。",
+   "code": "print((10 * 2) == 20)"
+  },
+  {
+   "id": 1005,
+   "question": "判斷布林運算式 10 != '10' 的執行結果。",
+   "options": ["True", "False", "TypeError", "None"],
+   "answer": 0,
+   "explanation": "!= 是不等於運算子；整數 10 和字串 '10' 型別不同，兩者不相等，所以結果是 True。",
+   "code": "print(10 != '10')"
+  },
+  {
+   "id": 1006,
+   "question": "執行 print(type(str(456))) 的輸出結果是什麼？",
+   "options": ["<class 'int'>", "<class 'str'>", "456", "'456'"],
+   "answer": 1,
+   "explanation": "str() 把整數 456 轉成字串，type() 回傳它的型別，印出 <class 'str'>。",
+   "code": "print(type(str(456)))"
+  },
+  {
+   "id": 1007,
+   "question": "列表 L = [1, 2]，執行 L.append(3) 後，L 的內容是什麼？",
+   "options": ["[3, 1, 2]", "[1, 2]", "[1, 2, 3]", "[1, 2, [3]]"],
+   "answer": 2,
+   "explanation": "列表是可變的，append() 會把元素加在列表末尾。",
+   "code": "L = [1, 2]\nL.append(3)\nprint(L)"
+  },
+  {
+   "id": 1008,
+   "question": "列表 L = ['A', 'B', 'A']，執行 L.remove('A') 後，L 的內容是什麼？",
+   "options": ["['A', 'B']", "['B']", "ValueError", "['B', 'A']"],
+   "answer": 3,
+   "explanation": "remove() 依元素的值移除第一個符合的項目，後面的 'A' 會留下。",
+   "code": "L = ['A', 'B', 'A']\nL.remove('A')\nprint(L)"
+  },
+  {
+   "id": 1009,
+   "question": "元組 T = (10, 20, 30)，執行 T[0] = 5 會發生什麼？",
+   "options": ["TypeError", "T 變成 (5, 20, 30)", "IndexError", "T 變成 (10, 20, 30, 5)"],
+   "answer": 0,
+   "explanation": "元組（Tuple）是不可變的，定義後不能修改其中的元素，指定元素會引發 TypeError。",
+   "code": "T = (10, 20, 30)\nT[0] = 5"
+  },
+  {
+   "id": 1010,
+   "question": "變數 name = \"Python\"，格式化字串 f\"Language: {name}\" 的結果是什麼？",
+   "options": ["Language: {name}", "Language: Python", "Language: name", "Python"],
+   "answer": 1,
+   "explanation": "字串開頭加上 f 就是 F-string，大括號 {} 裡的變數會被替換成它的值。",
+   "code": "name = \"Python\"\nprint(f\"Language: {name}\")"
+  },
+  {
+   "id": 1011,
+   "question": "下列 For 迴圈會依序印出哪些數字？\nfor i in range(2):\n    print(i)",
+   "options": ["1、2", "0、1、2", "2", "0、1"],
+   "answer": 3,
+   "explanation": "range(2) 產生從 0 開始、到 2 之前（不含 2）的整數，也就是 0 和 1。",
+   "code": "for i in range(2):\n    print(i)"
+  },
+  {
+   "id": 1012,
+   "question": "列表 data = [10, 20, 30, 40]，切片 data[1:3] 的結果是什麼？",
+   "options": ["[20, 30]", "[20, 30, 40]", "[10, 20, 30]", "[10, 20]"],
+   "answer": 0,
+   "explanation": "切片包含起始索引 1（20），不包含結束索引 3（40）。",
+   "code": "data = [10, 20, 30, 40]\nprint(data[1:3])"
+  },
+  {
+   "id": 1013,
+   "question": "字典 D = {'A': 1, 'B': 2}，D['A'] 的結果是什麼？",
+   "options": ["'A'", "2", "1", "KeyError"],
+   "answer": 2,
+   "explanation": "字典用鍵（Key）存取值，鍵 'A' 對應的值是 1。",
+   "code": "D = {'A': 1, 'B': 2}\nprint(D['A'])"
+  },
+  {
+   "id": 1014,
+   "question": "下列程式碼的輸出結果是什麼？\nx = 5\nif x < 5:\n    print('Small')\nelse:\n    print('Large')",
+   "options": ["Small", "沒有輸出", "SyntaxError", "Large"],
+   "answer": 3,
+   "explanation": "x 等於 5，不小於 5，條件不成立，所以執行 else 區塊。",
+   "code": "x = 5\nif x < 5:\n    print('Small')\nelse:\n    print('Large')"
+  },
+  {
+   "id": 1015,
+   "question": "判斷布林運算式 (False and True) or True 的執行結果。",
+   "options": ["True", "False", "None", "TypeError"],
+   "answer": 0,
+   "explanation": "False and True 為 False；接著 False or True 為 True。",
+   "code": "print((False and True) or True)"
+  },
+  {
+   "id": 1016,
+   "question": "執行 int('hello') 會發生什麼？",
+   "options": ["TypeError", "ValueError", "0", "'hello'"],
+   "answer": 1,
+   "explanation": "int() 只能轉換看起來像整數的字串，'hello' 的型別是字串但內容無法轉換，所以引發 ValueError。",
+   "code": "int('hello')"
+  },
+  {
+   "id": 1017,
+   "question": "列表 colors = ['red', 'blue', 'green']，colors.index('blue') 的結果是什麼？",
+   "options": ["2", "0", "1", "'blue'"],
+   "answer": 2,
+   "explanation": "index() 回傳元素在序列中的位置，索引從 0 開始計算，'blue' 在第 1 個位置。",
+   "code": "colors = ['red', 'blue', 'green']\nprint(colors.index('blue'))"
+  },
+  {
+   "id": 1018,
+   "question": "下列程式碼的輸出結果是什麼？\ndef func():\n    pass\nprint(\"End\")",
+   "options": ["沒有輸出", "None", "SyntaxError", "End"],
+   "answer": 3,
+   "explanation": "pass 是什麼都不做的佔位語句，讓空的函式定義合法；print 在函式外面，會正常執行並印出 End。",
+   "code": "def func():\n    pass\nprint(\"End\")"
+  },
+  {
+   "id": 1019,
+   "question": "運算式 'Data' + ' ' + 'Analysis' 的結果是什麼？",
+   "options": ["Data Analysis", "DataAnalysis", "Data + Analysis", "TypeError"],
+   "answer": 0,
+   "explanation": "字串可以用 + 串接，中間的 ' ' 是一個空格。",
+   "code": "print('Data' + ' ' + 'Analysis')"
+  },
+  {
+   "id": 1020,
+   "question": "依序執行 x = 1、x = 5、y = x 後，變數 y 的值是多少？",
+   "options": ["1", "5", "6", "NameError"],
+   "answer": 1,
+   "explanation": "x 先被重新賦值為 5，y = x 時取的是 x 當下的值，所以 y 等於 5。",
+   "code": "x = 1\nx = 5\ny = x\nprint(y)"
+  }
+ ]
+}
