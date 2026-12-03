@@ -1,6 +1,5 @@
 // 刷題的純邏輯：不碰 DOM，亂數與 storage 由呼叫端注入。
 
-export const BOOK_KEY = 'corelab.wrongBook';
 export const BOOK_VERSION = 1;
 export const DEFAULT_CLEAR_STREAK = 2;
 export const DEFAULT_PASS_SCORE = 80;
@@ -11,7 +10,6 @@ const CLOSE_GAP = 10;
 const STREAK_FIRST = 5;
 const STREAK_EVERY = 10;
 
-export const PROGRESS_KEY = 'corelab.progress';
 export const PROGRESS_VERSION = 1;
 export const RECENT_DAYS = 7;
 const KEEP_DAYS = 400;
@@ -47,6 +45,7 @@ export function buildItems(questions, { shuffleOptions = true } = {}, rand = Mat
       question: q.question,
       options: shown.map((i) => q.options[i]),
       answer: shown.indexOf(q.answer),
+      ...(q.explanation && { explanation: q.explanation }),
     };
   });
 }
@@ -77,8 +76,8 @@ export function celebrationLevel(score, passScore) {
   return 'pass';
 }
 
-export function normalizePassScore(value) {
-  return Number.isInteger(value) && value >= 0 && value <= 100 ? value : DEFAULT_PASS_SCORE;
+export function normalizePassScore(value, fallback = DEFAULT_PASS_SCORE) {
+  return Number.isInteger(value) && value >= 0 && value <= 100 ? value : fallback;
 }
 
 /** 考試紀錄存在 localStorage，可能損毀或是沒存及格分數的舊格式；只留計分欄位合法的紀錄與已知欄位。 */
@@ -185,9 +184,9 @@ export function wrongIds(book) {
 }
 
 /** 錯題本也會來自使用者匯入的檔案，逐筆驗證後只留已知的數字欄位，避免壞資料讓畫面崩潰或被當成 HTML 插入。 */
-export function loadBook(storage) {
+export function loadBook(storage, key) {
   try {
-    const parsed = JSON.parse(storage.getItem(BOOK_KEY));
+    const parsed = JSON.parse(storage.getItem(key));
     if (parsed?.version === BOOK_VERSION && parsed.items && typeof parsed.items === 'object') {
       return { version: BOOK_VERSION, items: sanitizeItems(parsed.items) };
     }
@@ -207,9 +206,9 @@ function sanitizeItems(items) {
   return out;
 }
 
-export function saveBook(storage, book) {
+export function saveBook(storage, key, book) {
   try {
-    storage.setItem(BOOK_KEY, JSON.stringify(book));
+    storage.setItem(key, JSON.stringify(book));
     return true;
   } catch {
     return false;
@@ -220,9 +219,9 @@ export function emptyProgress(day) {
   return { version: PROGRESS_VERSION, since: day, answered: 0, seen: [], mastered: [], days: {}, clearedOn: null };
 }
 
-export function loadProgress(storage, today) {
+export function loadProgress(storage, key, today) {
   try {
-    const parsed = JSON.parse(storage.getItem(PROGRESS_KEY));
+    const parsed = JSON.parse(storage.getItem(key));
     if (parsed?.version === PROGRESS_VERSION) return sanitizeProgress(parsed, today);
   } catch {
     // 無痕模式、儲存被封鎖或資料損毀：從今天開始重新累計
@@ -246,9 +245,9 @@ function idList(list) {
   return Array.isArray(list) ? [...new Set(list.filter(Number.isInteger))] : [];
 }
 
-export function saveProgress(storage, progress) {
+export function saveProgress(storage, key, progress) {
   try {
-    storage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+    storage.setItem(key, JSON.stringify(progress));
     return true;
   } catch {
     return false;

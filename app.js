@@ -7,11 +7,8 @@ import {
   dayKey, activeDays, greetingKind, RECENT_DAYS,
 } from './src/quiz-core.js';
 import { celebrate, stopCelebration } from './src/celebrate.js';
+import { EXAMS, EXAM_KEY, findExam, storageKeys, fileExam } from './src/exams.js';
 
-const SESSION_KEY = 'corelab.session';
-const RESULT_KEY = 'corelab.lastResult';
-const SETTINGS_KEY = 'corelab.settings';
-const HISTORY_KEY = 'corelab.history';
 const KEYS = 'ABCD';
 
 const DEFAULT_SETTINGS = {
@@ -74,12 +71,16 @@ const titleEl = document.getElementById('title');
 const backBtn = document.getElementById('backBtn');
 const extraEl = document.getElementById('topbarExtra');
 
+const banks = new Map();
+let exam = findExam(readJson(EXAM_KEY, null));
+let keys = storageKeys(exam);
 let bank = { groups: [], questions: [] };
 let byId = new Map();
 let book = emptyBook();
 let progress = emptyProgress(dayKey());
-let settings = normalizeSettings(readJson(SETTINGS_KEY, {}));
-let session = validSession(readJson(SESSION_KEY, null));
+let settings = normalizeSettings({});
+let session = null;
+let wantedExam = null;
 let timerId = null;
 let navOpen = false;
 let reviewFilter = 'wrong';
@@ -88,18 +89,16 @@ init();
 
 async function init() {
   try {
-    const res = await fetch('data/questions.json', { cache: 'no-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    bank = await res.json();
+    await openExam(exam).catch((err) => {
+      // 上次選的考試載入失敗時退回第一個考試；停在錯誤頁的話，畫面上沒有切換鈕可以離開
+      if (exam === EXAMS[0]) throw err;
+      toast(`${exam.name}題庫載入失敗，先改用 ${EXAMS[0].name}`);
+      return openExam(EXAMS[0]);
+    });
   } catch (err) {
     app.innerHTML = `<p class="empty">題庫載入失敗（${esc(err.message)}）。<br>若是直接開啟本機檔案，請改用網頁伺服器開啟。</p>`;
     return;
   }
-  byId = new Map(bank.questions.map((q) => [q.id, q]));
-  const validIds = new Set(byId.keys());
-  book = pruneBook(loadBook(store), validIds);
-  progress = pruneProgress(loadProgress(store, dayKey()), validIds);
-  if (session && !session.items.every((it) => byId.has(it.id))) clearSession();
 
   document.addEventListener('click', onClick);
   document.addEventListener('change', onChange);
@@ -107,6 +106,50 @@ async function init() {
   window.addEventListener('hashchange', render);
   backBtn.addEventListener('click', () => go(''));
   render();
+}
+
+async function openExam(next) {
+  applyExam(next, await loadBank(next));
+}
+
+async function switchExam(id) {
+  const next = findExam(id);
+  wantedExam = next;
+  let data;
+  try {
+    data = await loadBank(next);
+  } catch {
+    if (wantedExam === next) toast('題庫載入失敗，請稍後再試');
+    return;
+  }
+  // 第一次載入題庫要等網路，等待期間又點了別的考試時以最後一次點的為準
+  if (wantedExam !== next || next === exam) return;
+  applyExam(next, data);
+  render();
+}
+
+/** 題庫、錯題本、進度、設定與未完成的作答整組依考試切換，各考試的紀錄存在各自的 key */
+function applyExam(next, data) {
+  exam = next;
+  keys = storageKeys(exam);
+  bank = data;
+  byId = new Map(bank.questions.map((q) => [q.id, q]));
+  const validIds = new Set(byId.keys());
+  book = pruneBook(loadBook(store, keys.book), validIds);
+  progress = pruneProgress(loadProgress(store, keys.progress, dayKey()), validIds);
+  settings = normalizeSettings(readJson(keys.settings, {}));
+  session = validSession(readJson(keys.session, null));
+  if (session && !session.items.every((it) => byId.has(it.id))) clearSession();
+  writeJson(EXAM_KEY, exam.id);
+}
+
+async function loadBank(target) {
+  if (!banks.has(target.id)) {
+    const res = await fetch(target.data, { cache: 'no-cache' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    banks.set(target.id, await res.json());
+  }
+  return banks.get(target.id);
 }
 
 // ---------- 路由 ----------
@@ -138,19 +181,24 @@ function render() {
 
 function setTitle(text) {
   titleEl.textContent = text;
-  document.title = text === 'CoreLab 題庫練習' ? text : `${text}｜CoreLab 題庫練習`;
+  document.title = text === siteTitle() ? text : `${text}｜${siteTitle()}`;
+}
+
+function siteTitle() {
+  return `${exam.name} 題庫練習`;
 }
 
 // ---------- 首頁 ----------
 
 function renderHome() {
-  setTitle('CoreLab 題庫練習');
+  setTitle(siteTitle());
   const wrongCount = wrongIds(book).length;
   const history = readHistory();
   const resume = session
     ? menuItem('resume', 'resume', '繼續作答', `${modeName(session.mode)}・已答 ${answeredCount(session)}／${session.items.length} 題`, ICONS.play)
     : '';
   app.innerHTML = `
+    ${examSwitch()}
     ${homeGreeting(wrongCount, history.length)}
     <div class="menu">
       ${resume}
@@ -160,7 +208,13 @@ function renderHome() {
     </div>
     <h2>學習概況</h2>
     ${homeStats(wrongCount, history)}
-    <p class="footer-note">作答紀錄只存在這台裝置的瀏覽器</p>`;
+    <p class="footer-note">${exam.note ? `${esc(exam.note)}<br>` : ''}作答紀錄只存在這台裝置的瀏覽器</p>`;
+}
+
+function examSwitch() {
+  return `<div class="segmented exam-switch" role="group" aria-label="考試">
+    ${EXAMS.map((e) => `<button type="button" data-action="switch-exam" data-exam="${e.id}" aria-pressed="${e === exam}">${esc(e.name)}</button>`).join('')}
+  </div>`;
 }
 
 function homeGreeting(wrongCount, examCount) {
@@ -352,6 +406,7 @@ function renderQuiz() {
     <p class="q-text">${esc(item.question)}</p>
     <div class="options" role="radiogroup" aria-label="選項">${options}</div>
     ${feedback}
+    ${revealed ? explanation(item) : ''}
     ${navOpen ? navSheet() : ''}
     <div class="actionbar">
       <button class="btn" type="button" data-action="prev" ${index === 0 ? 'disabled' : ''}>上一題</button>
@@ -408,7 +463,7 @@ function choose(i) {
 function recordInstant(id, isCorrect) {
   const before = book;
   book = recordAnswer(book, id, isCorrect);
-  saveBook(store, book);
+  saveBook(store, keys.book, book);
   const outcome = answerOutcome(before, book, id);
   session.run = isCorrect ? (session.run ?? 0) + 1 : 0;
   // 存進作答進度，回到這題或重新整理時小字不變
@@ -443,7 +498,7 @@ function finish(force = false) {
     // 練習只統計有作答的題目
     finished.items = finished.items.filter((it) => finished.answers[it.id] !== undefined);
   }
-  writeJson(RESULT_KEY, finished);
+  writeJson(keys.result, finished);
   clearSession();
   reviewFilter = 'wrong';
   go('result');
@@ -464,17 +519,17 @@ function recordExam(finished) {
     if (outcome.kind !== 'none') finished.outcomes[r.item.id] = outcome;
     if (isGraduated(outcome)) mastered.push(r.item.id);
   }
-  saveBook(store, book);
+  saveBook(store, keys.book, book);
   const answered = result.results.filter((r) => r.chosen !== null).map((r) => r.item.id);
   trackProgress(answered, mastered, new Date(finished.finishedAt), mastered.length > 0 && !wrongIds(book).length);
   const record = { correct: result.correct, total: result.total, passScore: finished.passScore, at: finished.finishedAt, groups: finished.groups };
-  writeJson(HISTORY_KEY, [record, ...readHistory()].slice(0, 50));
+  writeJson(keys.history, [record, ...readHistory()].slice(0, 50));
   return celebrationLevel(scorePercent(result.correct, result.total), finished.passScore);
 }
 
 function trackProgress(ids, mastered, when, emptied = false) {
   progress = recordProgress(progress, { ids, mastered, day: dayKey(when), emptied });
-  saveProgress(store, progress);
+  saveProgress(store, keys.progress, progress);
 }
 
 function startTimer() {
@@ -500,7 +555,7 @@ function stopTimer() {
 // ---------- 成績 ----------
 
 function renderResult() {
-  const finished = readJson(RESULT_KEY, null);
+  const finished = readJson(keys.result, null);
   if (!finished || !finished.items?.length) {
     setTitle('結果');
     app.innerHTML = '<p class="empty">沒有作答結果</p><div class="actionbar"><button class="btn primary" type="button" data-action="go" data-route="">回首頁</button></div>';
@@ -572,7 +627,11 @@ function reviewCard(item, chosen, { showStatus = true, extra = '' } = {}) {
     return `<div class="option ${cls}"><span class="key">${KEYS[i]}</span><span>${esc(text)}</span></div>`;
   }).join('');
   const status = showStatus && (chosen === undefined || chosen === null) ? '<span class="tag">未作答</span>' : '';
-  return `<div class="card review-item"><p class="q-text">${esc(item.question)} ${status}</p><div class="options">${opts}</div>${extra}</div>`;
+  return `<div class="card review-item"><p class="q-text">${esc(item.question)} ${status}</p><div class="options">${opts}</div>${explanation(item)}${extra}</div>`;
+}
+
+function explanation(item) {
+  return item.explanation ? `<p class="explain"><b>解析</b>${esc(item.explanation)}</p>` : '';
 }
 
 // ---------- 錯題本 ----------
@@ -615,10 +674,10 @@ function importExport(hasItems) {
 }
 
 function exportBook() {
-  const blob = new Blob([JSON.stringify(book, null, 1)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...book, exam: exam.id }, null, 1)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = `corelab-錯題-${new Date().toISOString().slice(0, 10)}.json`;
+  a.download = `${exam.name}-錯題-${dayKey()}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
@@ -626,11 +685,13 @@ function exportBook() {
 async function importBook(file) {
   try {
     const parsed = JSON.parse(await file.text());
-    const incoming = pruneBook(loadBook({ getItem: () => JSON.stringify(parsed) }), new Set(byId.keys()));
+    const owner = fileExam(parsed);
+    if (owner !== exam) return toast(owner ? `這是「${owner.name}」的錯題檔，請先切換到該考試再匯入` : '檔案格式不正確');
+    const incoming = pruneBook(loadBook({ getItem: () => JSON.stringify(parsed) }, keys.book), new Set(byId.keys()));
     const count = Object.keys(incoming.items).length;
     if (!count) return toast('檔案中沒有可匯入的錯題');
     book = { ...book, items: { ...book.items, ...incoming.items } };
-    saveBook(store, book);
+    saveBook(store, keys.book, book);
     toast(`已匯入 ${count} 題`);
     render();
   } catch {
@@ -647,6 +708,7 @@ function onClick(e) {
   switch (action) {
     case 'go': return go(el.dataset.route);
     case 'resume': return go('quiz');
+    case 'switch-exam': return switchExam(el.dataset.exam);
     case 'groups-all': return updateSetting(key, []);
     case 'toggle-group': return toggleGroup(key, Number(el.dataset.group));
     case 'set': return updateSetting(key, Number(el.dataset.value));
@@ -669,12 +731,12 @@ function onClick(e) {
     case 'practice-wrong': return startWrongPractice(wrongIds(book));
     case 'remove-wrong':
       book = removeFromBook(book, Number(el.dataset.id));
-      saveBook(store, book);
+      saveBook(store, keys.book, book);
       return renderWrongBook();
     case 'clear-wrong':
       if (!confirm('確定清空所有錯題？')) return;
       book = emptyBook();
-      saveBook(store, book);
+      saveBook(store, keys.book, book);
       return renderWrongBook();
     case 'export': return exportBook();
     default: return undefined;
@@ -728,7 +790,7 @@ function toggleFlag() {
 
 function updateSetting(key, value) {
   settings = { ...settings, [key]: value };
-  writeJson(SETTINGS_KEY, settings);
+  writeJson(keys.settings, settings);
   const y = window.scrollY;
   render();
   window.scrollTo(0, y);
@@ -745,12 +807,13 @@ function modeName(mode) {
 }
 
 function normalizeSettings(saved) {
-  const out = { ...DEFAULT_SETTINGS };
-  for (const [key, def] of Object.entries(DEFAULT_SETTINGS)) {
+  const defaults = { ...DEFAULT_SETTINGS, ...exam.defaults };
+  const out = { ...defaults };
+  for (const [key, def] of Object.entries(defaults)) {
     const v = saved?.[key];
     if (Array.isArray(def) ? Array.isArray(v) && v.every(Number.isInteger) : typeof v === typeof def && (typeof v !== 'number' || Number.isFinite(v))) out[key] = v;
   }
-  out.passScore = normalizePassScore(out.passScore);
+  out.passScore = normalizePassScore(out.passScore, defaults.passScore);
   return out;
 }
 
@@ -760,7 +823,7 @@ function passed(record) {
 }
 
 function readHistory() {
-  return sanitizeHistory(readJson(HISTORY_KEY, []));
+  return sanitizeHistory(readJson(keys.history, []));
 }
 
 function pick(lines, seed) {
@@ -784,18 +847,18 @@ function validSession(s) {
 }
 
 function saveSession() {
-  writeJson(SESSION_KEY, session);
+  writeJson(keys.session, session);
 }
 
 function clearSession() {
   session = null;
-  try { store?.removeItem(SESSION_KEY); } catch { /* 儲存被封鎖時忽略 */ }
+  try { store?.removeItem(keys.session); } catch { /* 儲存被封鎖時忽略 */ }
 }
 
 function getStorage() {
   try {
     const s = window.localStorage;
-    s.getItem(SESSION_KEY);
+    s.getItem(EXAM_KEY);
     return s;
   } catch {
     return null;

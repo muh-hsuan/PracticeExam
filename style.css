@@ -249,7 +249,7 @@ h2 { font-size: 15px; font-weight: 650; color: var(--muted); margin: 24px 4px 8p
 .progress > i { display: block; height: 100%; background: var(--primary); transition: width .2s; }
 .q-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; margin-bottom: 8px; }
 .tag { padding: 1px 8px; border-radius: 6px; background: var(--surface-2); font-size: 13px; }
-.q-text { font-size: 18px; font-weight: 600; margin: 0 0 16px; white-space: pre-line; overflow-wrap: anywhere; }
+.q-text { font-size: 18px; font-weight: 600; margin: 0 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .options { display: grid; gap: 10px; }
 .option {
   display: flex;
@@ -290,6 +290,8 @@ h2 { font-size: 15px; font-weight: 650; color: var(--muted); margin: 24px 4px 8p
 .feedback.ok { background: var(--ok-soft); color: var(--ok); }
 .feedback.bad { background: var(--bad-soft); color: var(--bad); }
 .feedback-note { display: block; margin-top: 2px; font-size: 14px; font-weight: 500; }
+.explain { margin: 10px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 14px; color: var(--muted); }
+.explain b { display: block; margin-bottom: 2px; color: var(--text); font-size: 13px; }
 
 .flag-btn { border: 1px solid var(--border); background: var(--surface); border-radius: 8px; padding: 4px 10px; font-size: 14px; cursor: pointer; }
 .flag-btn[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn); }
@@ -341,6 +343,7 @@ h2 { font-size: 15px; font-weight: 650; color: var(--muted); margin: 24px 4px 8p
 .segmented { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px; margin: 16px 0 12px; }
 .segmented button { flex: 1; min-height: 40px; border: 0; border-radius: 9px; background: none; cursor: pointer; font-size: 15px; }
 .segmented button[aria-pressed="true"] { background: var(--surface); box-shadow: var(--shadow); font-weight: 600; }
+.exam-switch { margin-top: 0; }
 
 .review-item .q-text { font-size: 16px; margin-bottom: 10px; }
 .review-item .option { min-height: 0; padding: 10px 12px; font-size: 15px; }

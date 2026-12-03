@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import {
   shuffle, pickQuestions, buildItems, grade,
   emptyBook, recordAnswer, answerOutcome, streakMilestone, removeFromBook, pruneBook, wrongIds,
-  loadBook, saveBook, BOOK_KEY,
+  loadBook, saveBook,
   scorePercent, celebrationLevel, normalizePassScore, sanitizeHistory, examProgress,
-  PROGRESS_KEY, emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
+  emptyProgress, loadProgress, saveProgress, pruneProgress, recordProgress,
   dayKey, activeDays, greetingKind,
 } from '../src/quiz-core.js';
 
 // 日期規則要在 UTC 以外的時區才測得出誤用 toISOString 的錯，固定在台北時區
 process.env.TZ = 'Asia/Taipei';
+
+const BOOK_KEY = 'test.wrongBook';
+const PROGRESS_KEY = 'test.progress';
 
 const q = (id, group = 1, answer = 0) => ({ id, group, question: `Q${id}`, options: ['a', 'b', 'c', 'd'], answer });
 const BANK = [q(1, 1), q(2, 1), q(3, 2), q(4, 2), q(5, 3)];
@@ -66,6 +69,12 @@ test('buildItems 不打亂選項時維持原順序', () => {
   const [item] = buildItems([q(1, 1, 3)], { shuffleOptions: false }, seeded());
   assert.deepEqual(item.options, ['a', 'b', 'c', 'd']);
   assert.equal(item.answer, 3);
+});
+
+test('buildItems 帶上題目的解析，沒有解析的題目不加這個欄位', () => {
+  const [withNote, plain] = buildItems([{ ...q(1), explanation: '因為' }, q(2)], { shuffleOptions: true }, seeded());
+  assert.equal(withNote.explanation, '因為');
+  assert.equal('explanation' in plain, false);
 });
 
 test('grade 未作答視為答錯並計入各組統計', () => {
@@ -157,16 +166,22 @@ test('wrongIds 依最近答錯時間由新到舊', () => {
 
 test('loadBook 讀回 saveBook 存入的內容', () => {
   const storage = memoryStorage();
-  saveBook(storage, recordAnswer(emptyBook(), 5, false));
-  assert.deepEqual(wrongIds(loadBook(storage)), [5]);
+  saveBook(storage, BOOK_KEY, recordAnswer(emptyBook(), 5, false));
+  assert.deepEqual(wrongIds(loadBook(storage, BOOK_KEY)), [5]);
+});
+
+test('loadBook 只讀指定 key 的錯題本，各考試的錯題本互不影響', () => {
+  const storage = memoryStorage();
+  saveBook(storage, BOOK_KEY, recordAnswer(emptyBook(), 5, false));
+  assert.deepEqual(loadBook(storage, 'test.other'), emptyBook());
 });
 
 test('loadBook 遇到損毀資料回傳空錯題本', () => {
-  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{壞掉' })), emptyBook());
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{壞掉' }), BOOK_KEY), emptyBook());
 });
 
 test('loadBook 遇到版本不符的資料回傳空錯題本', () => {
-  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{"version":99,"items":{"1":{}}}' })), emptyBook());
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: '{"version":99,"items":{"1":{}}}' }), BOOK_KEY), emptyBook());
 });
 
 test('loadBook 丟棄欄位不是有限數字的錯題（匯入檔可能被竄改）', () => {
@@ -180,22 +195,22 @@ test('loadBook 丟棄欄位不是有限數字的錯題（匯入檔可能被竄�
       x: { wrongCount: 1, streak: 0, lastWrongAt: 5 },
     },
   });
-  assert.deepEqual(wrongIds(loadBook(memoryStorage({ [BOOK_KEY]: raw }))), [1]);
+  assert.deepEqual(wrongIds(loadBook(memoryStorage({ [BOOK_KEY]: raw }), BOOK_KEY)), [1]);
 });
 
 test('loadBook 只保留錯題的已知欄位', () => {
   const raw = JSON.stringify({ version: 1, items: { 1: { wrongCount: 1, streak: 0, lastWrongAt: 5, html: '<b>' } } });
-  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: raw })).items[1], { wrongCount: 1, streak: 0, lastWrongAt: 5 });
+  assert.deepEqual(loadBook(memoryStorage({ [BOOK_KEY]: raw }), BOOK_KEY).items[1], { wrongCount: 1, streak: 0, lastWrongAt: 5 });
 });
 
 test('loadBook 在 storage 為 null 時回傳空錯題本', () => {
-  assert.deepEqual(loadBook(null), emptyBook());
+  assert.deepEqual(loadBook(null, BOOK_KEY), emptyBook());
 });
 
 test('loadBook 與 saveBook 在 storage 丟例外時不中斷', () => {
   const broken = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
-  assert.deepEqual(loadBook(broken), emptyBook());
-  assert.equal(saveBook(broken, emptyBook()), false);
+  assert.deepEqual(loadBook(broken, BOOK_KEY), emptyBook());
+  assert.equal(saveBook(broken, BOOK_KEY, emptyBook()), false);
 });
 
 test('scorePercent 四捨五入為 0～100 的整數，沒有題目時為 0', () => {
@@ -215,6 +230,11 @@ test('celebrationLevel 未及格時即使 90 分以上也不慶祝', () => {
 test('normalizePassScore 超出範圍或非數字時回到預設值', () => {
   assert.equal(normalizePassScore(60), 60);
   for (const bad of [-1, 101, 80.5, '80', undefined]) assert.equal(normalizePassScore(bad), 80, String(bad));
+});
+
+test('normalizePassScore 不合法時改用呼叫端給的預設值（各考試的及格分數不同）', () => {
+  assert.equal(normalizePassScore(101, 70), 70);
+  assert.equal(normalizePassScore(60, 70), 60);
 });
 
 test('考試紀錄不是陣列時視為沒有紀錄', () => {
@@ -319,15 +339,15 @@ test('每日作答紀錄只留最近 400 天', () => {
 test('累計進度讀回存入的內容', () => {
   const storage = memoryStorage();
   const p = recordProgress(emptyProgress('2026-12-01'), { ids: [3], mastered: [3], day: '2026-12-01', emptied: true });
-  saveProgress(storage, p);
-  assert.deepEqual(loadProgress(storage, '2026-12-02'), p);
+  saveProgress(storage, PROGRESS_KEY, p);
+  assert.deepEqual(loadProgress(storage, PROGRESS_KEY, '2026-12-02'), p);
 });
 
 test('累計進度損毀、版本不符或儲存被封鎖時從空的開始', () => {
   const today = '2026-12-01';
   const broken = { getItem() { throw new Error('denied'); } };
   const cases = [null, broken, memoryStorage({ [PROGRESS_KEY]: '{壞掉' }), memoryStorage({ [PROGRESS_KEY]: '{"version":99,"answered":5,"seen":[1]}' })];
-  for (const storage of cases) assert.deepEqual(loadProgress(storage, today), emptyProgress(today));
+  for (const storage of cases) assert.deepEqual(loadProgress(storage, PROGRESS_KEY, today), emptyProgress(today));
 });
 
 test('累計進度只留合法的欄位與題號', () => {
@@ -335,7 +355,7 @@ test('累計進度只留合法的欄位與題號', () => {
     version: 1, since: 20261130, answered: 5, seen: [1, 1, 'x', 2], mastered: [2, null],
     days: { '2026-11-30': 5, bad: 1, '2026-12-01': -1 }, clearedOn: 'x', html: '<b>',
   });
-  assert.deepEqual(loadProgress(memoryStorage({ [PROGRESS_KEY]: raw }), '2026-12-01'), {
+  assert.deepEqual(loadProgress(memoryStorage({ [PROGRESS_KEY]: raw }), PROGRESS_KEY, '2026-12-01'), {
     version: 1, since: '2026-12-01', answered: 5, seen: [1, 2], mastered: [2], days: { '2026-11-30': 5 }, clearedOn: null,
   });
 });
